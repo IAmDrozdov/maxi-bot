@@ -1,7 +1,8 @@
 # Rolling back a deploy
 
-A deploy that changes the image tags the one that was running as `maxi_bot:previous` (a re-run
-with no changes leaves it alone), so the fast rollback needs no rebuild:
+A deploy that changes the image tags the one that was running as `maxi_bot:previous` (a same-day
+re-run with no changes leaves it alone; the first deploy of a new UTC day rebuilds the OS upgrade
+layer and moves it, ADR-017), so the fast rollback needs no rebuild:
 ```bash
 ./infrastructure/ssh-gate.sh ssh 'docker tag maxi_bot:previous maxi_bot:latest && docker compose -f /opt/maxi_bot/src/infrastructure/docker/docker-compose.yml up -d'
 ```

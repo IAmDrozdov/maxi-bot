@@ -1,6 +1,7 @@
 # ADR-017: SSH closed by default, a deploy preflight, and a thinner image
 
-Status: Accepted (2026-09-30). Amends ADR-008 (firewall, deploy flow, image).
+Status: Accepted (2026-09-30). Amends ADR-008 (firewall, deploy flow, image). Amended 2026-12-06:
+OS fixes in every image, a built Funnel image, a CPU cap on it (below).
 
 ## Context
 
@@ -49,3 +50,31 @@ code-only deploy rewrote a 240 MB layer.
 - trufflehog and grype are now required on the operator's machine, and trufflehog on a
   contributor's.
 - A `terraform apply` while a gate is open closes it, since the state holds no inbound rule.
+
+## Amendment 2026-12-06: OS fixes in every image, the Funnel image, a CPU cap
+
+A review after the nginx2root advisories (nginx runs nowhere here) found that the floating base
+tags of decision 4 do not deliver the distributions' fixes in time. Docker Hub's `python:3.12-slim`
+still carried OpenSSL 3.5.9 when Debian shipped 3.5.10. The Funnel sidecar ran the upstream image
+`tailscale/tailscale:v1.102.5` unchanged, on Go 1.26.6 with a Critical HTTP/2 bug (GO-2026-6612)
+that any internet client reaches before the Mini App checks a signature.
+
+1. **An OS upgrade layer in every image.** The bot image ends with `apt-get upgrade`; the warp
+   image and the Funnel image end with `apk upgrade`. Each layer sits under `ARG OS_REFRESH`, which
+   `deploy.sh` sets to the UTC date. The first deploy of a day re-runs these layers alone and a
+   same-day re-run reuses them; the dependency layers stay cached either way.
+2. **The Funnel sidecar is built** from `infrastructure/docker/tailscale/Dockerfile`
+   (`maxi_bot_funnel:latest`). Its `FROM` line pins the Tailscale release, now v1.106.4 (Go fixes of
+   October 2026, bulletins TS-2026-013 to -017).
+3. **`cpus: 0.5` on `funnel`**, the only service that parses HTTP/2 from the internet: a future
+   parser bug can take half of the single vCPU, not the bot's share.
+4. **`maxi_bot:previous`** still moves only when the layers change, but the first deploy of a new
+   day always changes them, so it moves then even with no code change.
+
+The weekly scan of what runs (ADR-026) reports what a deploy or a version bump would fix.
+
++ Every deploy brings Debian's and Alpine's newest fixes into the images.
+- The first deploy of a day takes 30–60 s longer and restarts the containers even with no code
+  change.
+- Rolling the Funnel back means its old `FROM` tag and a deploy (or `docker tag
+  tailscale/tailscale:<old> maxi_bot_funnel:latest` and `up -d funnel` on the droplet).

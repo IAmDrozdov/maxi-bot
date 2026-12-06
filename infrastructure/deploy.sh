@@ -98,10 +98,13 @@ echo "==> building and starting services"
 # chown is idempotent and only matters the first time after the non-root switch.
 # maxi_bot:previous moves only when the layers changed (the image id changes on every build);
 # the old image needs a tag of its own to survive the build.
+# OS_REFRESH changes once a UTC day: the images' OS upgrade layer re-runs on the first deploy of
+# the day, and a same-day re-run reuses it (ADR-017).
+OS_REFRESH="$(date -u +%Y-%m-%d)"
 ssh "${SSH_OPTS[@]}" "root@$IP" "
   set -e
   docker tag maxi_bot:latest maxi_bot:before-build 2>/dev/null || true
-  $COMPOSE build --pull
+  $COMPOSE build --pull --build-arg OS_REFRESH=$OS_REFRESH
   layers() { docker image inspect -f '{{json .RootFS.Layers}}' \"\$1\" 2>/dev/null || true; }
   if [ -n \"\$(layers maxi_bot:before-build)\" ] \
      && [ \"\$(layers maxi_bot:before-build)\" != \"\$(layers maxi_bot:latest)\" ]; then
@@ -149,6 +152,25 @@ if [ -n "$TS_AUTHKEY" ] && [ -n "$MINIAPP_URL" ]; then
   else
     echo "WARNING: $MINIAPP_URL is not reachable yet (the first Funnel certificate can take minutes); the bot is up." >&2
     echo "         ./infrastructure/ssh-gate.sh ssh '$COMPOSE logs --tail 40 funnel'" >&2
+  fi
+fi
+
+# A recreated warp once came up with a tunnel whose handshake never completed (2026-12-06), and a
+# restart fixed it: so the deploy connects to YouTube through warp and restarts it once if that fails.
+if [ "$WARP_ACCEPT_TOS" = "yes" ]; then
+  echo "==> checking YouTube through the warp sidecar"
+  if ssh "${SSH_OPTS[@]}" "root@$IP" "
+    probe() {
+      $COMPOSE exec -T bot python -c 'from yt_dlp.socks import ProxyType, sockssocket; s = sockssocket(); s.setproxy(ProxyType.SOCKS5, \"warp\", 40000); s.settimeout(20); s.connect((\"www.youtube.com\", 443))' 2>/dev/null
+    }
+    probe && exit 0
+    echo 'warp: no route to YouTube, restarting warp once' >&2
+    $COMPOSE restart warp >/dev/null 2>&1 && sleep 5 && probe
+  "; then
+    echo "OK: YouTube reachable through warp"
+  else
+    echo "WARNING: YouTube is not reachable through warp, so yt_dub fails; the bot is up." >&2
+    echo "         ./infrastructure/ssh-gate.sh ssh '$COMPOSE logs --tail 40 warp'" >&2
   fi
 fi
 

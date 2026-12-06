@@ -64,11 +64,16 @@ services:
 
   # Optional (profile "funnel", ADR-016): publishes miniapp over HTTPS through Tailscale Funnel.
   # An outbound-only userspace node: no inbound port, and tsstate keeps its identity across restarts.
+  # The pinned Tailscale version is the FROM line of tailscale/Dockerfile (ADR-017).
   funnel:
     <<: *hardening
     profiles: ["funnel"]
-    image: tailscale/tailscale:v1.102.5
+    image: maxi_bot_funnel:latest
+    build:
+      context: tailscale
     env_file: /opt/maxi_bot/funnel.env
+    # The only service that parses HTTP/2 from the internet: a parser bug costs half the vCPU, not all.
+    cpus: 0.5
     mem_limit: 96m
     memswap_limit: 96m
     environment:

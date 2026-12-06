@@ -33,6 +33,10 @@ RUN set -eu; \
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh
 
+# Alpine fixes; a new OS_REFRESH from deploy.sh re-runs this layer each day (ADR-017).
+ARG OS_REFRESH
+RUN apk upgrade --no-cache
+
 USER warp
 WORKDIR /data
 ENTRYPOINT ["/entrypoint.sh"]

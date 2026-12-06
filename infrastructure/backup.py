@@ -1,4 +1,5 @@
-"""Daily Backup of the bot's data to the Owner's Mac (ADR-018); see infrastructure/README.md "Backups"."""
+"""Daily Backup of the bot's data to the Owner's Mac (ADR-018) and a weekly vulnerability scan of
+production (ADR-026); see infrastructure/README.md "Backups"."""
 
 from __future__ import annotations
 
@@ -55,6 +56,15 @@ DAY_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})(-\d{6})?$")
 # `<item id>-<file_id hash>-`: ids come back after a restore, so the id alone is not the file.
 FILE_RE = re.compile(r"^(\d+-[0-9a-f]{8})-")
 NETWORK_ERRORS = (urllib.error.URLError, http.client.HTTPException, OSError, ValueError)
+
+# Weekly vulnerability scan (ADR-026).
+SCAN_PROGRAM = REPO_ROOT / "infrastructure" / "vulnscan_inventory.sh"
+SCAN_DIR = HOME / "Library/Caches/maxi-bot-vulnscan"
+SCAN_EVERY = timedelta(days=7)
+SCAN_RETRY = timedelta(hours=6)
+SCAN_ALERT_AFTER = 3  # failed attempts in a row, SCAN_RETRY apart, before the one alert
+SCAN_TIMEOUT_S = 900
+SCAN_LINES = 15  # findings listed in one message; the log has them all
 
 log = logging.getLogger("backup")
 
@@ -500,7 +510,7 @@ def report_failure(alerts: Alerts, reason: str) -> None:
     alerts.send(f"failed: {reason}", f"⚠️ maxi-bot backup failed: {reason}{since}")
 
 
-def run(source: str, force: bool) -> int:
+def backup_run(source: str, force: bool) -> int:
     env = read_env("TELEGRAM_BOT_TOKEN", "OWNER_TELEGRAM_ID")
     token = env.get("TELEGRAM_BOT_TOKEN")
     setup_logging(token)
@@ -578,13 +588,196 @@ def run(source: str, force: bool) -> int:
         return 0
 
 
+def run(source: str, force: bool) -> int:
+    """The hourly job: today's Backup, then the weekly scan once it is due."""
+    code = backup_run(source, force)
+    if code == 0 and source == "droplet":
+        scan(force=False)
+    return code
+
+
+# --- Weekly vulnerability scan (ADR-026) -----------------------------------------------------
+
+
+class ScanError(Exception):
+    """The scan cannot finish; the message is the log line and, after a few in a row, the alert."""
+
+
+def pull_inventory() -> Path:
+    """Package lists and Go binaries from production, unpacked into a fresh SCAN_DIR."""
+    shutil.rmtree(SCAN_DIR, ignore_errors=True)
+    SCAN_DIR.mkdir(parents=True)
+    archive = SCAN_DIR / "inventory.tar.gz"
+    with archive.open("wb") as out:
+        proc = subprocess.Popen(
+            [str(GATE), "ssh", "bash -s"],
+            stdin=subprocess.PIPE,
+            stdout=out,
+            stderr=subprocess.PIPE,
+            cwd=REPO_ROOT,
+            start_new_session=True,
+        )
+        try:
+            _, err = proc.communicate(SCAN_PROGRAM.read_bytes(), timeout=SCAN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGTERM)  # ssh exits and the gate's trap closes port 22
+            proc.communicate(timeout=60)
+            raise ScanError(f"inventory timed out after {SCAN_TIMEOUT_S} s") from None
+    for line in err.decode(errors="replace").splitlines():
+        if line.strip():
+            log.info("  %s", line.strip())
+    if proc.returncode != 0:
+        raise ScanError(f"inventory exited {proc.returncode}: {last_line(err)}")
+    root = SCAN_DIR / "inventory"
+    with tarfile.open(archive) as tar:
+        tar.extractall(root, filter="data")
+    return root
+
+
+def fixable_findings(root: Path) -> dict[str, str]:
+    """Fixable High and Critical per part of production: `part:id:package` -> its report line.
+
+    A Go module also names its binary: wgcf and wireproxy each carry their own stdlib."""
+    grype = shutil.which("grype")
+    if not grype:
+        raise ScanError("grype is not on PATH (brew install grype)")
+    found: dict[str, str] = {}
+    for part in sorted(p for p in root.iterdir() if p.is_dir()):
+        # Run outside the repo: its .grype.yaml is the preflight's, which exits 2 on any High.
+        proc = subprocess.run(
+            [grype, f"dir:{part}", "--only-fixed", "-o", "json", "-q"],
+            capture_output=True,
+            cwd=SCAN_DIR,
+            timeout=SCAN_TIMEOUT_S,
+        )
+        if proc.returncode != 0:
+            raise ScanError(f"grype {part.name} exited {proc.returncode}: {last_line(proc.stderr)}")
+        report = json.loads(proc.stdout)
+        if not report.get("distro", {}).get("name"):
+            raise ScanError(f"grype saw no distro in {part.name}: its OS packages went unchecked")
+        for match in report.get("matches", []):
+            vuln, pkg = match["vulnerability"], match["artifact"]
+            fix = vuln.get("fix", {})
+            if vuln.get("severity") not in ("High", "Critical") or fix.get("state") != "fixed":
+                continue
+            name = pkg["name"]
+            if pkg.get("type") == "go-module" and pkg.get("locations"):
+                name = f"{PurePosixPath(pkg['locations'][0]['path']).name} {name}"
+            found[f"{part.name}:{vuln['id']}:{name}"] = (
+                f"{part.name}: {name} {pkg['version']} → "
+                f"{', '.join(fix.get('versions', []))} ({vuln['id']}, {vuln['severity']})"
+            )
+    return found
+
+
+def notify(env: dict[str, str], text: str) -> bool:
+    token, chat_id = env.get("TELEGRAM_BOT_TOKEN"), env.get("OWNER_TELEGRAM_ID")
+    if not (token and chat_id):
+        log.error("no bot message: TELEGRAM_BOT_TOKEN or OWNER_TELEGRAM_ID missing in .env")
+        return False
+    try:
+        sent = bot_api(token, "sendMessage", chat_id=chat_id, text=text.replace(token, "<token>"))
+    except BotApiError as e:
+        log.error("bot message failed, a later run sends it again: %s", e)
+        return False
+    log.info("bot message sent, message_id %s", sent.get("message_id"))
+    return True
+
+
+def scan_message(lines: list[str], first: bool) -> str:
+    if first:
+        head = (
+            f"🛡 maxi-bot first vulnerability scan: {len(lines)} fixable High/Critical in production"
+        )
+    else:
+        head = f"🛡 maxi-bot weekly scan: {len(lines)} new fixable High/Critical"
+    shown = lines[:SCAN_LINES]
+    if len(lines) > SCAN_LINES:
+        shown.append(f"… {len(lines) - SCAN_LINES} more in {LOG_PATH}")
+    advice = "Containers: the next deploy installs OS fixes. Go, Python and the host: see ADR-026."
+    return "\n".join([head, *shown, "", advice])
+
+
+def scan_due(state: dict[str, Any]) -> bool:
+    """A week after the last good scan; a failed one is retried every SCAN_RETRY."""
+    t = now()
+    for key, wait in (("last_success", SCAN_EVERY), ("last_attempt", SCAN_RETRY)):
+        if state.get(key) and t - datetime.fromisoformat(state[key]) < wait:
+            return False
+    return True
+
+
+def scan(force: bool, dry_run: bool = False) -> int:
+    """Scan production when due (or now, with force); message the Owner only new findings."""
+    env = read_env("TELEGRAM_BOT_TOKEN", "OWNER_TELEGRAM_ID")
+    if not log.handlers:
+        setup_logging(env.get("TELEGRAM_BOT_TOKEN"))
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    state = load_state("vulnscan")
+    if not (force or scan_due(state)):
+        return 0
+    with (STATE_DIR / "run.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log.info("scan: another run holds the lock; a later run scans")
+            return 0
+        log.info("scan: start (dry run: %s)", dry_run)
+        if not dry_run:
+            state["last_attempt"] = now().isoformat(timespec="seconds")
+            save_state("vulnscan", state)
+        found: dict[str, str] = {}
+        reason = None
+        try:
+            found = fixable_findings(pull_inventory())
+        except ScanError as e:
+            reason = str(e)
+            log.error("scan failed: %s", reason)
+        except (
+            Exception
+        ) as e:  # a bug or an odd grype report: logged in full, counted like any failure
+            reason = f"{type(e).__name__}: {e}"
+            log.exception("scan failed")
+        finally:
+            check_gate_closed()
+        if reason is not None:
+            if not dry_run:
+                state["failures"] = state.get("failures", 0) + 1
+                if state["failures"] >= SCAN_ALERT_AFTER and not state.get("alerted"):
+                    text = f"⚠️ maxi-bot weekly scan failed {state['failures']} times in a row: {reason}"
+                    state["alerted"] = notify(env, text)
+                save_state("vulnscan", state)
+            return 1
+        seen = state.get("seen")
+        new = sorted(line for key, line in found.items() if seen is None or key not in seen)
+        for line in sorted(found.values()):
+            log.info("  fixable: %s", line)
+        log.info("scan: %d fixable High/Critical, %d new", len(found), len(new))
+        if dry_run:
+            return 0
+        # Unsent findings stay unseen, so the retry after SCAN_RETRY reports them.
+        if (new or seen is None) and not notify(env, scan_message(new, seen is None)):
+            return 1
+        state.update(
+            last_success=now().isoformat(timespec="seconds"),
+            seen=sorted(found),
+            failures=0,
+            alerted=False,
+        )
+        save_state("vulnscan", state)
+        return 0
+
+
 def install() -> int:
     """Write the LaunchAgent for this machine and load it; nothing machine-specific is committed."""
     tools = {name: shutil.which(name) for name in ("python3", "terraform", "ssh", "curl")}
     if not all(tools.values()):
         print(f"not found on PATH: {[n for n, p in tools.items() if not p]}", file=sys.stderr)
         return 1
-    dirs = [str(Path(p).parent) for p in tools.values() if p]
+    grype = shutil.which("grype")
+    if not grype:
+        print("warning: grype is not on PATH, so the weekly scan fails (ADR-026)", file=sys.stderr)
+    dirs = [str(Path(p).parent) for p in [*tools.values(), grype] if p]
     path = ":".join(dict.fromkeys([*dirs, "/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
     env = {"PATH": path}
     for key in ("SSH_KEY", "MAXI_BOT_BACKUP_DIR"):
@@ -628,7 +821,9 @@ def uninstall() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    run_p = sub.add_parser("run", help="make today's Backup unless it exists")
+    run_p = sub.add_parser(
+        "run", help="make today's Backup unless it exists, then the weekly scan when it is due"
+    )
     run_p.add_argument("--force", action="store_true", help="replace today's Backup")
     run_p.add_argument(
         "--source",
@@ -638,9 +833,15 @@ def main() -> int:
     )
     sub.add_parser("install", help="run hourly and at login through launchd")
     sub.add_parser("uninstall", help="remove the launchd agent")
+    scan_p = sub.add_parser("scan", help="scan production now; new findings go to the Owner")
+    scan_p.add_argument(
+        "--dry-run", action="store_true", help="log the findings only: no message, no state"
+    )
     args = parser.parse_args()
     if args.command == "run":
         return run(args.source, args.force)
+    if args.command == "scan":
+        return scan(force=True, dry_run=args.dry_run)
     return install() if args.command == "install" else uninstall()
 
 

@@ -13,7 +13,8 @@ single DigitalOcean droplet.
     Telegram-signed data from the Owner. Published on the droplet's loopback
     (`127.0.0.1:8083`) for the health check only
   - `funnel` (optional) — the Tailscale Funnel sidecar that publishes `miniapp` over HTTPS
-    through an outbound tunnel
+    through an outbound tunnel; its image is the pinned `tailscale/tailscale` release plus
+    Alpine's fixes (`docker/tailscale/Dockerfile`)
   - `warp` (optional) — the YouTube egress sidecar (ADR-014)
 - **sqlite** lives on the named volume `appdata` (`/data/telegram_bot.sqlite3`,
   `/data/notes.sqlite3`, `/data/diary.sqlite3`);
@@ -23,7 +24,8 @@ single DigitalOcean droplet.
   only while `ssh-gate.sh` runs a command (ADR-017). The Mini App needs no inbound rule, because
   Funnel is an outbound tunnel.
 - **Containers**: non-root, `cap_drop: ALL`, read-only image with `/tmp` in RAM,
-  `pids_limit`, memory caps (bot 700 MB, miniapp 160 MB, funnel 96 MB) — a hostile document
+  `pids_limit`, memory caps (bot 700 MB, miniapp 160 MB, funnel 96 MB), half a vCPU for funnel,
+  the one service that parses HTTP/2 from the internet — a hostile document
   cannot take the host down, only its own container.
 - **Host**: fail2ban (systemd backend), key-only root login with forwarding limited to local,
   unattended-upgrades incl. Docker's repo, auto-reboot 04:30 when a kernel lands, journal capped
@@ -100,11 +102,18 @@ it. The Funnel sidecar gets `funnel.env` with `TS_AUTHKEY` only. It builds the i
 droplet** (all deps ship manylinux wheels; 1 GB RAM + swap is enough), and runs
 `docker compose up -d --remove-orphans`. With `WARP_ACCEPT_TOS=yes` in `.env` it also starts the
 optional `warp` egress sidecar (ADR-014), and with `TS_AUTHKEY` set the `funnel` sidecar (ADR-016).
+Each image ends with an OS upgrade layer (`apt-get upgrade` or `apk upgrade`) that re-runs on the
+first deploy of a UTC day (`OS_REFRESH`, ADR-017), so Debian's and Alpine's fixes do not wait for
+Docker Hub to rebuild the base images. With `warp` on, the deploy ends by connecting to YouTube
+through it and restarts `warp` once if that fails: a recreated `warp` once came up with a tunnel
+that never completed its handshake (2026-12-06).
 
 A deploy that changes the image tags the one that was running as `maxi_bot:previous`; a re-run
-with no changes leaves `previous` alone and restarts nothing (a leftover `maxi_bot:before-build`
-tag is then normal: it names the image the running containers still use). Build cache older than
-a day is dropped. To roll back without rebuilding:
+on the same UTC day with no changes leaves `previous` alone and restarts nothing (a leftover
+`maxi_bot:before-build` tag is then normal: it names the image the running containers still use).
+The first deploy of a new day rebuilds the OS upgrade layer, so it moves `previous` and restarts
+the containers even with no code change. Build cache older than a day is dropped. To roll back
+without rebuilding:
 
 ```bash
 ./infrastructure/ssh-gate.sh ssh 'docker tag maxi_bot:previous maxi_bot:latest && docker compose -f /opt/maxi_bot/src/infrastructure/docker/docker-compose.yml up -d'
@@ -136,6 +145,12 @@ One-time setup (yours; it needs a Tailscale account):
 The node's identity lives in the `tsstate` volume; `terraform destroy` deletes it and a new auth
 key is then needed. If a machine named `maxi-bot` already exists in the tailnet, the new node
 becomes `maxi-bot-1` and the URL no longer matches: delete the old machine in the console.
+Never delete the live `maxi-bot` machine: the sidecar's release (v1.106) exits when its node is
+gone, and the auth key is single-use.
+
+The Tailscale release is the `FROM` tag in `docker/tailscale/Dockerfile`. Raise it and deploy when a
+[Tailscale security bulletin](https://tailscale.com/security-bulletins) names a fix; the weekly scan
+(ADR-026) reports a fixable Go finding in `funnel`. The node keeps its identity across the upgrade.
 
 If your own computer is on the tailnet, Chrome on it cannot show the app inside Telegram Web (the
 name resolves to a private tailnet address, which Chrome refuses for a public page's frame). Phones
@@ -210,6 +225,22 @@ uv run python infrastructure/backup.py uninstall
 - **Offline check:** `NOTES_DB_PATH=… TELEGRAM_DB_PATH=… MAXI_BOT_BACKUP_DIR=<scratch> uv run python
   infrastructure/backup.py run --source local` runs the whole pipeline on local databases. It sends
   no bot message: it logs "would send" instead.
+
+**Weekly vulnerability scan** (ADR-026). The same LaunchAgent scans production once a week, after
+its Backup. The package lists of the host and the containers and the Go binaries `tailscaled`,
+`wgcf` and `wireproxy` come over through the gate (about 35 MB), and grype checks them on this Mac.
+The bot messages the Owner "🛡 maxi-bot weekly scan …" only about new fixable High and Critical
+findings; ADR-026 says what to do about each kind.
+
+```bash
+SSH_KEY=~/.ssh/<key> uv run python infrastructure/backup.py scan --dry-run   # log the findings, send nothing
+SSH_KEY=~/.ssh/<key> uv run python infrastructure/backup.py scan             # scan now, message new findings
+```
+
+The state (the last good scan and its findings) is
+`~/Library/Application Support/maxi-bot-backup/state-vulnscan.json`, and the last inventory stays in
+`~/Library/Caches/maxi-bot-vulnscan/`. A failed scan is retried every 6 hours; three failures in a
+row send one "⚠️ maxi-bot weekly scan failed" message.
 
 **Restore** a chosen day. Files, voice messages and BotResults are not put back: they stay plain files under
 `files/`, and the bot keeps serving them through their `file_id` while its token is the same.
