@@ -11,7 +11,7 @@ import shutil
 from datetime import timedelta
 from typing import Any
 
-from .common import StageError, last_line, now, parse, run
+from .common import StageError, clip, last_line, now, parse, run
 from .inventory import Component
 
 MODEL = "claude-sonnet-5-5"
@@ -231,7 +231,7 @@ def judge(items: list[dict[str, Any]], components: list[Component]) -> list[dict
                 "component": v["component"],
                 "kind": v["kind"],
                 "confidence": v["confidence"],
-                "why": KIND_RU[v["kind"]] if UNSAFE.search(v["why_ru"]) else v["why_ru"][:200],
+                "why": KIND_RU[v["kind"]] if UNSAFE.search(v["why_ru"]) else clip(v["why_ru"], 200),
             }
         )
     return kept

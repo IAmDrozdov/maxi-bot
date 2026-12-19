@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from .common import CACHE, UTC, StageError, iso, last_line, now, parse, run
+from .common import CACHE, UTC, StageError, clip, iso, last_line, now, parse, run
 
 FEEDS = CACHE / "feeds"
 STALE, DAYS, YEAR = timedelta(hours=48), timedelta(days=5), timedelta(days=365)
@@ -252,7 +252,7 @@ def read_feed(text: str, source: str) -> list[dict[str, Any]]:
                 "url": link[:500],
                 "source": source,
                 "publishedAt": iso(at),
-                "title": _tag(block, "title")[:300],
+                "title": clip(_tag(block, "title"), 300),
                 "text": _tag(block, "description|summary|content|content:encoded")[:1200],
             }
         )
@@ -300,7 +300,7 @@ def status_page(name: str) -> tuple[Source, list[dict[str, Any]]]:
                     "url": str(x.get("shortlink") or url),
                     "source": f"Статус {title}",
                     "publishedAt": iso(parse(x["created_at"])),
-                    "title": f"{title}: {x['name']}"[:300],
+                    "title": clip(f"{title}: {x['name']}", 300),
                     "text": text,
                 }
             )

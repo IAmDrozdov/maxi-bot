@@ -14,7 +14,7 @@ from typing import Any
 from packaging.version import InvalidVersion
 
 from . import feeds, fixer, inventory, news, policy, static, texts, vulns
-from .common import StageError, age, config, iso, main_repo, now, parse
+from .common import StageError, age, clip, config, iso, main_repo, now, parse
 from .inventory import Component, Server
 from .record import Fix, Run, close_dead_runs, explain, fixes, runs
 from .vulns import Finding, Hit
@@ -589,8 +589,10 @@ def audit(trigger: str) -> int:
     record.save()
     if started:
         fixer.detach("prepare", *started)
-    if record.failed:  # bb shows a failed run by its first line of stderr
-        print(f"{texts.sentence(str(record.failed))} Прогон {record.id}", file=sys.stderr)
+    if record.failed:  # bb shows the first 200 characters of stderr under a failed run
+        print(
+            f"{texts.sentence(clip(str(record.failed), 150))} Прогон {record.id}", file=sys.stderr
+        )
     print(record.data["stdout"])
     return 1 if record.failed else 0
 

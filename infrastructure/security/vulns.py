@@ -16,7 +16,7 @@ from typing import Any
 
 from packaging.version import InvalidVersion
 
-from .common import CACHE, DRY, StageError, last_line, run
+from .common import CACHE, DRY, StageError, clip, last_line, run
 from .feeds import FEEDS
 from .inventory import Component, dpkg, pypi_name
 from .versions import key
@@ -148,7 +148,7 @@ def _severity(text: str | None) -> str:
 
 
 def _one_line(text: str | None) -> str:
-    return re.sub(r"\s+", " ", text or "").strip()[:240]
+    return clip(text or "", 240)
 
 
 # --- OSV -----------------------------------------------------------------------------------

@@ -167,6 +167,12 @@ def run(
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout or b"", stderr or b"")
 
 
+def clip(text: str, limit: int) -> str:
+    """One line, cut between words."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0].rstrip(".,;: ") + "…"
+
+
 def last_line(raw: bytes) -> str:
     lines = [x.strip() for x in raw.decode(errors="replace").splitlines() if x.strip()]
     return redact(lines[-1])[:300] if lines else "no output"
