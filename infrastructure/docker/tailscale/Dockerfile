@@ -11,7 +11,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go mod init build && \
     pkg=tailscale.com/cmd && \
     go get "$pkg/tailscale@v$TAILSCALE_VERSION" "$pkg/tailscaled@v$TAILSCALE_VERSION" \
-      "$pkg/containerboot@v$TAILSCALE_VERSION" golang.org/x/net@v0.64.0 && \
+      "$pkg/containerboot@v$TAILSCALE_VERSION" golang.org/x/net@v0.64.0 github.com/pkg/sftp@v1.13.13 && \
     CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -o /out/ \
       -ldflags="-s -w -X tailscale.com/version.longStamp=$TAILSCALE_VERSION -X tailscale.com/version.shortStamp=$TAILSCALE_VERSION" \
       "$pkg/tailscale" "$pkg/tailscaled" "$pkg/containerboot"
