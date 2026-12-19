@@ -40,6 +40,23 @@ export function slot(node, key, build) {
   node.replaceChildren(...build());
 }
 
+// --- motion: every change of size is animated, unless the Owner's system asks for less movement ---
+
+export const MOTION = { duration: 350, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
+export const lessMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const resizing = new WeakMap(); // node -> the animation of its height
+
+// Runs update() and moves node from the height it had to the one it gets.
+export function resize(node, update) {
+  const from = node.offsetHeight;
+  update();
+  resizing.get(node)?.cancel(); // the height on screen was `from`; the real one shows only without it
+  const to = node.offsetHeight;
+  if (!from || !to || from === to || lessMotion()) return;
+  const frames = [from, to].map((height) => ({ height: `${height}px`, overflow: "clip" }));
+  resizing.set(node, node.animate(frames, MOTION));
+}
+
 // Makes the next slot() call on node rebuild whatever its key.
 export function resetSlot(node) {
   delete node.dataset.key;

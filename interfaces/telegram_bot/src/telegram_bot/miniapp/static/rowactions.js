@@ -14,10 +14,13 @@ const MAX = 140;
 const LEFT_EDGE = 24; // a touch this close to the left edge is iOS's own Back swipe
 const WHEEL_IDLE_MS = 140; // a trackpad swipe ends when its scroll events stop
 const CLICK_AFTER_MS = 80; // the click a browser sends after a gesture arrives within this
+const TICK_GAP_MS = 400; // the next row folds up under the pointer: a double click must not close it too
 
 // root holds every `.row-wrap[data-id]` (cards.js row()). actions: itemOf(id), open(item), done(item), undone(item),
-// remind(item), sections(item), show(item), reenrich(item), remove(item). Returns { close() }: every open row slides back.
+// remind(item), canMove(item), move(item), sections(item), show(item), reenrich(item), remove(item). Returns
+// { close() }: every open row slides back.
 export function attachRowActions(root, actions) {
+  let tickedAt = -Infinity;
   let gesture = null; // the pointer on a row: { row, x, y, dx, base, mode, pointerId, timer }
   let wheel = null; // the trackpad swipe in progress: { row, base, sum, live, timer }
   let swallowUntil = 0;
@@ -31,8 +34,9 @@ export function attachRowActions(root, actions) {
         ? { icon: "✓", label: "Готово", tone: "good", run: () => actions.done(item) }
         : { icon: "↩", label: "Вернуть в «Сделать»", run: () => actions.undone(item) },
       { icon: "⏰", label: "Напомнить", run: () => actions.remind(item) },
-      { icon: "🗂", label: "Секции…", run: () => actions.sections(item) },
     ];
+    if (actions.canMove(item)) items.push({ icon: "→", label: "Перенести…", run: () => actions.move(item) });
+    items.push({ icon: "🗂", label: "Секции…", run: () => actions.sections(item) });
     if (item.tg_message_id) items.push({ icon: "💬", label: "Открыть в чате", run: () => actions.show(item) });
     if (item.enrichment_status === "failed") {
       items.push({ icon: "↻", label: "Разобрать заново", run: () => actions.reenrich(item) });
@@ -84,7 +88,8 @@ export function attachRowActions(root, actions) {
       row.style.transform = "translateX(-110%)";
       setTimeout(() => {
         (item.status === "todo" ? actions.done : actions.undone)(item);
-        if (row.isConnected) setOff(row, 0); // a list that keeps the row (Search) shows it again
+        // a list that keeps the row (Search) shows it again; one that lets it go folds it up as it is
+        if (row.isConnected && !row.closest(".leaving")) setOff(row, 0);
       }, 180);
     } else if (dx < OPEN_AT) {
       setOff(row, PANEL);
@@ -226,6 +231,10 @@ export function attachRowActions(root, actions) {
       requestAnimationFrame(() => row.classList.remove("dragging"));
     } else if (act === "done") {
       (item.status === "todo" ? actions.done : actions.undone)(item);
+    } else if (act === "tick" && !closedAnother) {
+      if (performance.now() - tickedAt < TICK_GAP_MS) return;
+      tickedAt = performance.now();
+      actions.done(item);
     } else if (offOf(row)) {
       setOff(row, 0); // a tap on a row left open only closes it
     } else if (!closedAnother) {

@@ -4,6 +4,7 @@
 import {
   AuthError,
   api,
+  apiImageUrl,
   attempt,
   confirmAction,
   el,
@@ -13,6 +14,7 @@ import {
   isHalted,
   mainButton,
   pollDelay,
+  resize,
   setBack,
   setText,
   slot,
@@ -27,6 +29,7 @@ import {
   fmtDate,
   fmtDue,
   fmtDuration,
+  fmtSize,
   isHttp,
   itemTitle,
   originOf,
@@ -38,12 +41,16 @@ import {
 } from "./cards.js";
 import { closeMenu, openMenu } from "./nav.js";
 
-// The item fields the top of the item view shows; it is rebuilt only when one of them changes.
+// The item fields the top of the item view shows, above the Owner's note and below it; a half is rebuilt only when
+// one of its fields changes.
 const HEAD_FIELDS = [
-  "kind", "url", "title", "text", "source", "author", "gist", "file_name",
-  "created_at", "enrichment_status", "enrichment_error", "caption",
-  "transcript", "sender", "duration_s", "status",
+  "kind", "url", "title", "text", "source", "author", "sender", "file_name", "file_size", "file_mime", "duration_s",
+  "workflow", "thumb", "tg_message_id",
 ]; // prettier-ignore
+const BODY_FIELDS = [
+  "gist", "created_at", "status", "enrichment_status", "enrichment_error", "caption", "transcript",
+]; // prettier-ignore
+const keyOf = (item, fields) => JSON.stringify(fields.map((field) => item[field]));
 
 // Shows `item` in `host` instead of `list` (`scrolls`: the list's scrollers, restored on close); `fresh` skips the first re-fetch; `focus`: "due" opens the reminder
 // field, "sections" every Section's chip. hooks: sections (all, in order), changed(item), deleted(id),
@@ -56,6 +63,7 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
     rev: 0, // bumps when the Owner starts a change, so an older copy fetched in the background is dropped
     busy: false,
     draft: null, // unsaved text
+    noteOpen: false, // a link's note shows its field, not the quote
     dueOpen: false, // «+» was tapped and no Due is saved yet
     sectionsOpen: focus === "sections", // every Section's chip shows, not only the item's own
     main: null, // the Status the main button was last set for
@@ -169,6 +177,7 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
     bar.append(el("h1", null, "Задача"), right);
     const box = el("article", "detail");
     const head = el("div", "stack");
+    const body = el("div", "stack");
 
     // Collapsed, the row shows the item's own Sections and any chip opens the rest; open, a chip files and unfiles.
     const sectionRow = el("div", "chip-row");
@@ -193,11 +202,14 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
     sectionRow.append(sectionsToggle);
     const footnote = el("div", "hint"); // the Sections a Main Section took the item from (notes ADR-0014)
 
+    // Why a link was saved stands right under its title, as a quote that opens into the field. Every other item keeps
+    // the open field at the bottom.
+    const folds = state.detail.kind === "link";
     const noteTitle = el("h3");
     const field = el("div", "field");
     const area = el("textarea", "textarea");
     area.name = "text";
-    area.rows = 4;
+    area.rows = folds ? 3 : 4;
     area.maxLength = 4096;
     const save = el("button", "btn small", "Сохранить");
     area.oninput = () => {
@@ -205,8 +217,24 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
       state.draft = unchanged ? null : area.value;
       save.disabled = unchanged;
     };
-    save.onclick = () => patch({ text: area.value });
-    field.append(area, save);
+    const buttons = el("div", "chip-row");
+    buttons.append(save);
+    save.onclick = async () => {
+      const saved = await patch({ text: area.value });
+      if (saved && folds && state.open && state.draft == null) showNote(false);
+    };
+    field.append(area, buttons);
+    const quote = el("button", "quote");
+    quote.onclick = () => showNote(true);
+    if (folds) {
+      area.setAttribute("aria-label", "Моя пометка");
+      const cancel = el("button", "btn small ghost", "Отмена");
+      cancel.onclick = () => {
+        state.draft = null;
+        showNote(false);
+      };
+      buttons.append(cancel);
+    }
 
     // One row of fixed height holds «+», or the input with «×»: opening it moves nothing.
     const dueRow = el("div", "due-row");
@@ -221,9 +249,14 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
     dueClear.onclick = removeDue;
     dueRow.append(dueAdd, dueInput, dueClear);
 
-    box.append(head, el("h3", null, "Секции"), sectionRow, footnote, el("h3", null, "Напоминание"), dueRow, noteTitle, field);
+    const above = folds ? [quote, field] : [];
+    const below = folds ? [] : [noteTitle, field];
+    box.append(head, ...above, body, el("h3", null, "Секции"), sectionRow, footnote, el("h3", null, "Напоминание"), dueRow, ...below);
     host.replaceChildren(bar, box);
-    return { box, head, sectionButtons, sectionsToggle, footnote, noteTitle, area, save, dueAdd, dueInput, dueClear };
+    return {
+      box, head, body, folds, quote, field, sectionButtons, sectionsToggle, footnote, noteTitle, area, save,
+      dueAdd, dueInput, dueClear,
+    }; // prettier-ignore
   }
 
   function menuItems() {
@@ -255,7 +288,14 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
   function showSections(open) {
     haptic("select");
     state.sectionsOpen = open;
-    sync(state.detail);
+    resize(parts.box, () => sync(state.detail));
+  }
+
+  function showNote(open) {
+    haptic("select");
+    state.noteOpen = open;
+    resize(parts.box, () => sync(state.detail));
+    (open ? parts.area : parts.quote).focus({ preventScroll: true });
   }
 
   async function toggleSection(slug) {
@@ -336,8 +376,11 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
     close();
   }
 
-  // The bot replies to the original message within a couple of seconds; the app gets out of the way.
+  // The bot replies to the original message within a couple of seconds; the app gets out of the way, and text typed
+  // and not saved would go with it.
   async function showInChat() {
+    if (state.busy) return;
+    if (state.draft != null && !(await confirmAction("Пометка не сохранена и пропадёт. Открыть чат?"))) return;
     const shown = await act(() => api(`/notes/items/${state.detail.id}/show`, { method: "POST" }));
     if (!shown) return;
     haptic("success");
@@ -350,11 +393,43 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
     nodes.push(item.kind === "link" && isHttp(item.url) ? externalLink(item, title) : el("h2", "title", title));
     const origin = originOf(item);
     if (origin) nodes.push(el("div", "origin", origin));
-    if (item.kind === "bot_result") nodes.push(el("div", "origin", `${resultMark(item)} ${resultLine(item)}`));
+    const file = fileOf(item);
+    if (file) nodes.push(item.tg_message_id ? fileButton(item, file) : el("div", "origin", `${file.mark} ${file.line}`));
+    return nodes;
+  }
+
+  // What an item keeps in the chat: a File, a Voice or a BotResult; null for the rest.
+  function fileOf(item) {
+    const line = (...parts) => parts.filter(Boolean).join(" · ");
+    if (item.kind === "file") return { mark: "📎", line: line(item.file_name || "Файл", fmtSize(item.file_size)) };
+    if (item.kind === "voice") return { mark: "🎤", line: line("Голосовое", item.duration_s && fmtDuration(item.duration_s)) };
+    if (item.kind === "bot_result") return { mark: resultMark(item), line: resultLine(item) };
+    return null;
+  }
+
+  function fileButton(item, { mark, line }) {
+    const button = el("button", "file");
+    const icon = el("span", "icon", mark);
+    const info = el("span", "info");
+    info.append(el("span", "line", line), el("span", "go", "Открыть в чате"));
+    button.append(icon, info, el("span", "arrow", "↗"));
+    button.onclick = showInChat;
+    if (item.thumb) {
+      const img = el("img");
+      img.alt = "";
+      apiImageUrl(`/notes/items/${item.id}/thumb?v=${item.thumb}`).then((url) => {
+        if (!url) return;
+        img.src = url;
+        icon.replaceChildren(img); // the mark stands in until then
+      });
+    }
+    return button;
+  }
+
+  function bodyNodes(item) {
+    const nodes = [];
     if (item.gist) nodes.push(el("div", "gist", item.gist));
-    nodes.push(el("div", "hint", "Сохранено " + fmtDate(item.created_at) + (item.status === "done" ? " · ✓ готово" : "")));
     if (["pending", "failed"].includes(item.enrichment_status)) nodes.push(enrichmentBadge(item));
-    if (item.kind === "voice") nodes.push(el("div", "hint", "🎤 " + fmtDuration(item.duration_s)));
     if (item.transcript) {
       const details = el("details", "caption");
       details.open = true;
@@ -366,13 +441,27 @@ export function openDetail({ list, scrolls, host, item, fresh = false, focus = n
       details.append(el("summary", null, "Описание"), el("p", null, item.caption));
       nodes.push(details);
     }
+    nodes.push(el("div", "hint", "Сохранено " + fmtDate(item.created_at) + (item.status === "done" ? " · ✓ готово" : "")));
     return nodes;
+  }
+
+  function quoteNodes(text) {
+    const label = el("span", "label", text ? "Моя пометка" : "＋ Добавить пометку");
+    if (!text) return [label];
+    label.append(el("span", "edit", "Изменить"));
+    return [label, el("span", "words", text)];
   }
 
   // Brings the view in line with `item`: only what differs is touched.
   function sync(item) {
-    const { head, sectionButtons, sectionsToggle, footnote, noteTitle, area, save, dueAdd, dueInput, dueClear } = parts;
-    slot(head, JSON.stringify(HEAD_FIELDS.map((field) => item[field])), () => headNodes(item));
+    const { sectionButtons, sectionsToggle, footnote, noteTitle, area, save, dueAdd, dueInput, dueClear } = parts;
+    slot(parts.head, keyOf(item, HEAD_FIELDS), () => headNodes(item));
+    slot(parts.body, keyOf(item, BODY_FIELDS), () => bodyNodes(item));
+    if (parts.folds) {
+      slot(parts.quote, item.text || "", () => quoteNodes(item.text));
+      parts.quote.hidden = state.noteOpen;
+      parts.field.hidden = !state.noteOpen;
+    }
     const current = new Set(item.sections.map((section) => section.slug));
     for (const [slug, button] of sectionButtons) {
       button.classList.toggle("on", current.has(slug));

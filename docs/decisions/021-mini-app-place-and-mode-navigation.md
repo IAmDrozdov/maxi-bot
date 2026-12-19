@@ -1,6 +1,6 @@
 # ADR-021: The Mini App navigates by Place and Mode, and an Item is closed from the list
 
-Status: Accepted (2026-10-10). Supersedes ADR-020 decision 4 (tabs, the toggle, opening on the Dashboard); amends ADR-016 (decision 5: what a launch opens) and ADR-019 (decision 3: the phone also keeps the navigation memory). Amended 2026-10-11: a rail button also shows the first ten characters of the Section's name under its mark; the rail is 64 px wide and 6 px from the list, which leaves the list 298 px of a 400 px page. Measured that day in headless Chrome at 400 × 644 on the demo data: 298 px still shows six «Работа» Items, 296 px shows five (decision 4). Amended 2026-10-11 again: the selected Section's name and count stand in the title row after the Place button — a caption with the rail, a button that opens the Sections without it — and no longer in a row of their own above the list, so the first Item is 28 px higher (32 px with the rail hidden); the name is cut with «…» when the row is short (the owner kept the Mode word rather than give its room to the name), and «✓» marks the «Готово» list there (decisions 1 and 4). Amended 2026-10-11 (decision 3: a second launch link). Amended 2026-10-18: the page itself no longer scrolls. The title row and the notes Section rail are pinned by a flex-column shell (`html`/`body` as tall as Telegram's viewport, `overflow: hidden`), not by `position: sticky`; only `main` (diary, Dashboards, Расходы) or, on «Заметки · записи», the list column and the rail, each by itself, scroll. This reverses the rejected «Pinning the rail» below and adds an iPhone check to the Consequences.
+Status: Accepted (2026-10-10). Supersedes ADR-020 decision 4 (tabs, the toggle, opening on the Dashboard); amends ADR-016 (decision 5: what a launch opens) and ADR-019 (decision 3: the phone also keeps the navigation memory). Amended 2026-10-11: a rail button also shows the first ten characters of the Section's name under its mark; the rail is 64 px wide and 6 px from the list, which leaves the list 298 px of a 400 px page. Measured that day in headless Chrome at 400 × 644 on the demo data: 298 px still shows six «Работа» Items, 296 px shows five (decision 4). Amended 2026-10-11 again: the selected Section's name and count stand in the title row after the Place button — a caption with the rail, a button that opens the Sections without it — and no longer in a row of their own above the list, so the first Item is 28 px higher (32 px with the rail hidden); the name is cut with «…» when the row is short (the owner kept the Mode word rather than give its room to the name), and «✓» marks the «Готово» list there (decisions 1 and 4). Amended 2026-10-11 (decision 3: a second launch link). Amended 2026-10-18: the page itself no longer scrolls. The title row and the notes Section rail are pinned by a flex-column shell (`html`/`body` as tall as Telegram's viewport, `overflow: hidden`), not by `position: sticky`; only `main` (diary, Dashboards, Расходы) or, on «Заметки · записи», the list column and the rail, each by itself, scroll. This reverses the rejected «Pinning the rail» below and adds an iPhone check to the Consequences. Amended 2026-12-19: seven changes to the list, Search, the Item view and the notes Dashboard (last section).
 
 ## Context
 
@@ -82,3 +82,28 @@ from four refinements of the third.
   `min(var(--tg-viewport-stable-height), 100dvh)`.
 - An opened Item or Section form returns to the list at the offset it left, since `display: none` drops a
   scroller's `scrollTop` and the views save and restore it.
+
+## Amendment 2026-12-19: closing in one click, and seeing more before a click
+
+The Owner picked seven of eight proposals from a before-and-after prototype (2026-12-18). Places, Modes, the
+navigation memory and the two Statuses stay as decided above.
+
+1. **A circle on a todo row closes it** (extends decisions 5 and 6: a fifth way to «Готово», the first one with a
+   single click). A stray click is answered by the same «↩ Вернуть»; a second click within 400 ms is ignored, because
+   the next row folds up under the pointer. «Готово» and Search have no circles.
+2. **«Выбрать секцию» comes before the heatmaps** on the notes Dashboard: ten Sections fit a 644 px window, not four.
+3. **The Item view shows what is kept in the chat**: the name, the size or length, and the way to the message.
+4. **Search lists an Item once**, todo first, with its Sections above the title and the match marked. This replaces
+   the grouping by Section, where an Item in two Sections came up twice.
+5. **A Link's Annotation stands under its title** as a quote; a tap opens the field (amends decision 7's layout).
+6. **«→ Перенести…» in the row's menu** (extends decision 6) swaps the Section on screen for another in one change
+   and keeps the rest; «🗂 Секции…» stays for editing the whole Filing.
+7. **The rail counts Items** in the Status shown. The title row shrank to 17 px, so «Посмотреть» fits uncut.
+
+Every change of height on these screens is animated over 350 ms, and not at all under `prefers-reduced-motion`.
+Rejected by the Owner: today's spend and an interactive chart on «Расходы».
+
+- The circle takes 30 px of a row's width, so a long title wraps one line sooner; six «Посмотреть» Items still fit.
+- The page repeats the server's fold and the list of fields Search reads, only to show the match: a field added to
+  `lists.SEARCH_COLUMNS` and not to `cards.js` is found but not explained.
+- Not checked yet: the circle and the fold in Telegram for macOS and on an iPhone.

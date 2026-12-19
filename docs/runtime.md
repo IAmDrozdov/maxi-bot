@@ -239,26 +239,29 @@ Funnel costs 250–450 ms a request, so the app is built to need few requests (A
 - **Записи** (`notes.js`) reads Items through `/api/notes/items`, one `notes.domain.lists` List per request:
   `InSection` (`section`, `status`), `Overdue` (`overdue=true`), `Search` (`q`) and `Recheck` (`ids`).
   On the left is the Section rail (64 px): «⏰» while something is Overdue (every Section, todo only, earliest
-  Due first), a button per Section in the Owner's order (its emoji, or the first two letters of its name, over
-  the first ten characters of the name; dimmed when it has nothing to do), then «✓» and «✏️», captioned the
-  same way. The rest of the width is the selected Section's List, newest first, paged by «Ещё»; an Item under
+  Due first), a button per Section in the Owner's order (its emoji, or the first two letters of its name, and
+  the number of its Items in the Status shown, over the first ten characters of the name; dimmed when that
+  number is zero), then «✓» and «✏️», captioned the same way. The rest of the width is the selected Section's List, newest first, paged by «Ещё»; an Item under
   several Sections shows in each. The Section's name and the count for the Status shown (`todo_count` /
   `done_count`) stand in the title row after the Place button («Заметки · записи ▾ 👨‍💻 Работа 7»): the name is
   cut with «…» when the row is short (at 320 px only the count is left), and «✓» comes before the count on the
   «Готово» list.
   «✓» on the rail shows «Готово» instead of «Сделать» (one Status
   per view, notes ADR-0010) until it is tapped again, «⏰» is picked, the Dashboard opens a Section, or the app
-  closes; «⏰» is always «Сделать». «◧» in the
+  closes; «⏰» is always «Сделать». The button with a side column in the
   title row hides the rail, and the Section's name in that row then opens the list of Sections with their counts. «🔍»
   (or the «/» key) puts the Search field in place of the title row: Search (`/api/notes/items?q=`, 300 ms
   after typing stops, at most 100 results) covers both Statuses and every text field but the URL, folded by
-  the `fold()` SQL function the notes `Database` registers on each connection (casefold, «ё» as «е»). «✏️» is
+  the `fold()` SQL function the notes `Database` registers on each connection (casefold, «ё» as «е»). A result
+  shows once, what is left to do first, under the names of its Sections, with the match marked: in the title,
+  else in the second line, else in a fragment of the field it is in (`cards.js` `explainMatch`, whose fold and
+  fields must follow `fold()` and `lists.SEARCH_COLUMNS`). ↑ ↓ pick a result and Enter opens it. «✏️» is
   edit mode, Section headers only: drag ⋮⋮ to reorder (`PUT /api/notes/sections/order`), ✏️ for the Section
   form, «+ Новая секция» at the end; «Готово» in the title row or Esc leaves it.
 - **Дашборд** is infographics only (`GET /api/notes/dashboard?tz=<IANA zone>`): the todo
-  count with «просрочено: N» beside it when anything is Overdue, two 26-week heatmaps of Items
-  Captured and done per day (days in the Owner's time zone, from `created_at` and `done_at`), and a
-  bar per Section with todo Items (`todo_count` from `/api/notes/sections`). A bar is tappable: it
+  count with «просрочено: N» beside it when anything is Overdue, «Выбрать секцию» with a bar per
+  Section with todo Items (`todo_count` from `/api/notes/sections`), and two 26-week heatmaps of Items
+  Captured and done per day (days in the Owner's time zone, from `created_at` and `done_at`). A bar is tappable: it
   opens «записи» on that Section in «Сделать»; so is «просрочено: N», which opens «⏰». The request's `tz`
   is also stored as the Owner's zone, so the app sends it on every launch, whatever it opens.
 
@@ -301,17 +304,23 @@ returns to the Place and Mode left.
 
 An Item is a row (`cards.js` `row()`): the title (a Link's is underlined and opens it), up to two lines of
 where it came from and its Gist, its Due and the state of its Enrichment, and its Thumbnail
-(`/api/notes/items/{id}/thumb?v=<etag>`, notes ADR-0012), never a third-party URL. Every row has one menu
+(`/api/notes/items/{id}/thumb?v=<etag>`, notes ADR-0012), never a third-party URL. The circle before the
+title closes a todo Item in one click (not in Search, where rows have no circle). Every row has one menu
 (`rowactions.js`), opened by «⋮», a right click or a long press: «✓ Готово» (or «↩ Вернуть в «Сделать»»),
-«⏰ Напомнить», «🗂 Секции…», «💬 Открыть в чате», «↻ Разобрать заново» after a failed Enrichment, and
-«🗑 Удалить» behind a confirm. A swipe (a finger, a mouse drag or two fingers on a trackpad) is its shortcut:
-left shows «Ещё» and «Готово», further left closes the Item, right opens its Due. A Status change shows at
-once and is sent at once (it also sets or clears `done_at`); a toast offers «↩ Вернуть» for 4 s, which is a
-second real change.
+«⏰ Напомнить», «→ Перенести…», «🗂 Секции…», «💬 Открыть в чате», «↻ Разобрать заново» after a failed
+Enrichment, and «🗑 Удалить» behind a confirm. «Перенести…» replaces the Section on screen with another one in a
+single `PATCH` and keeps the Item's other Sections; it is not offered in Search, «Просрочено» or From the bot. A row
+that leaves the list on screen folds up (`notes.js` `animated`), and the change never waits for it. A swipe (a finger, a mouse drag or two fingers on a trackpad) is its shortcut:
+left shows «Ещё» and «Готово», further left closes the Item, right opens its Due. A Status change or a move shows
+at once and is sent at once (a Status also sets or clears `done_at`); a toast offers «↩ Вернуть» for 4 s, which
+is a second real change.
 
 The Item view (`detail.js`) has a row «Задача» with «⋮» (show in the chat, enrich again, delete behind a
 confirm) and edits the Item: its Sections (its own are shown, «Изменить…» lists them all), its text or
 Annotation, and the Due («+ Напомнить» reveals a date-time input, «×» removes it, a past moment is a 422).
+A File, a Voice or a BotResult shows a block with its name and its size or length; a tap asks the bot to show
+the message in the chat, after a confirm if a text is unsaved. A Link's Annotation stands under its title as a
+quote, and a tap opens it for editing; other kinds keep the field at the end.
 «✓ Готово» / «↩ Вернуть в «Сделать»» is Telegram's main button: it saves an unsaved text with the Status,
 returns to the list and offers the same «↩ Вернуть». The view reports each change back, and the list
 refreshes its counts and rows. While an item

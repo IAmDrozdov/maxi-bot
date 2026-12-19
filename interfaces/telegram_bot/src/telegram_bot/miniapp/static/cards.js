@@ -21,8 +21,12 @@ export function fmtDuration(seconds) {
 // how long or how big it is. A Workflow id this page does not know shows as it is.
 const WORKFLOWS = { doc_translator: "перевод", pdf_tts: "аудио", yt_dub: "озвучка" };
 const isAudio = (item) => (item.file_mime || "").startsWith("audio/");
-const fmtSize = (bytes) =>
-  bytes == null ? "" : bytes < 1048576 ? `${Math.max(1, Math.round(bytes / 1024))} КБ` : `${(bytes / 1048576).toFixed(1)} МБ`;
+export const fmtSize = (bytes) =>
+  bytes == null
+    ? ""
+    : bytes < 1048576
+      ? `${Math.max(1, Math.round(bytes / 1024))} КБ`
+      : `${(bytes / 1048576).toLocaleString("ru-RU", { maximumFractionDigits: 1 })} МБ`;
 export const resultMark = (item) => (isAudio(item) ? "🔊" : "📄");
 export const resultLine = (item) =>
   [WORKFLOWS[item.workflow] || item.workflow, isAudio(item) && item.duration_s ? fmtDuration(item.duration_s) : fmtSize(item.file_size)]
@@ -107,9 +111,81 @@ function panelButton(act, icon, label, cls) {
   return button;
 }
 
+// --- Search: why an Item was found ---
+
+// The server's case fold (notes db.fold), one character for one, so a place in the folded text is a place in the text.
+const foldChar = (char) => {
+  const low = char.toLowerCase().replace("ё", "е");
+  return low.length === char.length ? low : char;
+};
+const fold = (text) => Array.from(text, foldChar).join("");
+
+// Wraps every match of the folded `needle` in node's text in <mark>; false if there is none.
+function highlight(node, needle) {
+  const text = node.textContent;
+  const folded = fold(text);
+  const parts = [];
+  let from = 0;
+  for (let at = folded.indexOf(needle); at >= 0; at = folded.indexOf(needle, from)) {
+    parts.push(text.slice(from, at), el("mark", null, text.slice(at, at + needle.length)));
+    from = at + needle.length;
+  }
+  if (!parts.length) return false;
+  node.replaceChildren(...parts, text.slice(from));
+  return true;
+}
+
+const SUB_SEEN = 70; // a match this far into the second line is surely on screen: the line shows two rows of text
+const BEFORE = 26; // what a fragment shows around its match
+const AFTER = 70;
+// The fields Search reads (notes domain/lists.py), with the word that says where a fragment comes from.
+const FOUND_IN = [
+  ["title", ""], ["text", "Пометка · "], ["gist", ""], ["transcript", "Голос · "], ["caption", "Описание · "],
+  ["file_name", "📎 "], ["author", ""], ["sender", "↪️ "], ["source", ""],
+]; // prettier-ignore
+
+// The part of a field round its match, { label, text }, or null.
+function fragment(item, needle) {
+  for (const [field, label] of FOUND_IN) {
+    const text = (item[field] || "").replace(/\s+/g, " ").trim();
+    const at = fold(text).indexOf(needle);
+    if (at < 0) continue;
+    const space = text.indexOf(" ", at - BEFORE);
+    const start = at <= BEFORE ? 0 : space >= 0 && space < at ? space + 1 : at; // whole words, else at the match
+    const full = at + needle.length;
+    const end = full + AFTER >= text.length ? text.length : Math.max(full, text.lastIndexOf(" ", full + AFTER));
+    return {
+      label: field === "text" && item.kind === "note" ? "" : label,
+      text: (start ? "…" : "") + text.slice(start, end).trimEnd() + (end < text.length ? "…" : ""),
+    };
+  }
+  return null;
+}
+
+// A found row names its Sections above the title and shows the match: in the title, else in the second line, else in
+// a fragment that takes the second line's place.
+function explainMatch(node, title, sub, item, query) {
+  const needle = fold(query);
+  title.before(el("div", "found-in", item.sections.map((section) => section.name).join(" · ")));
+  if (highlight(title, needle)) return;
+  const seen = sub ? fold(sub.textContent).indexOf(needle) : -1;
+  if (seen >= 0 && seen + needle.length <= SUB_SEEN) {
+    highlight(sub, needle);
+    return;
+  }
+  const part = fragment(item, needle);
+  if (!part) return;
+  const line = sub ?? el("div", "sub");
+  const quote = el("span", null, part.text);
+  highlight(quote, needle); // not the label: «пом» is not a match in «Пометка»
+  line.replaceChildren(part.label, quote);
+  if (!sub) title.after(line);
+}
+
 // One Item in a list: `.row-wrap[data-id]` holding the two swipe panels and the row. rowactions.js gives it its
-// taps, menu and swipes. opts.markDone: the list shows both Statuses (Search), so a done Item says so.
-export function row(item, opts = {}) {
+// taps, menu and swipes. `query`: the Search text it was found by. Search shows both Statuses, so a done Item says so,
+// and only a list of one Status has the circle that closes the task.
+export function row(item, { query = null } = {}) {
   const wrap = el("div", "row-wrap");
   wrap.dataset.id = String(item.id);
   const left = el("div", "acts acts-l");
@@ -119,6 +195,14 @@ export function row(item, opts = {}) {
   right.append(panelButton("more", "⋯", "Ещё", "gray"), panelButton("done", todo ? "✓" : "↩", todo ? "Готово" : "Вернуть", "ok"));
 
   const node = el("article", "row");
+  if (todo && query == null) {
+    const tick = el("button", "tick");
+    tick.dataset.act = "tick";
+    tick.title = "Готово";
+    tick.setAttribute("aria-label", "Готово: " + itemTitle(item));
+    node.classList.add("task");
+    node.append(tick);
+  }
   const more = el("button", "more", "⋮");
   more.dataset.act = "more";
   more.setAttribute("aria-label", "Действия");
@@ -137,23 +221,22 @@ export function row(item, opts = {}) {
 
   const full = itemTitle(item);
   const clipped = clip(full, item.title ? TITLE_CHARS : FALLBACK_CHARS);
-  const title = item.kind === "bot_result" ? `${resultMark(item)} ${clipped}` : clipped;
-  if (item.kind === "link" && isHttp(item.url)) {
-    const link = externalLink(item, title);
-    link.draggable = false; // a mouse swipe that starts on the title must not drag the link away
-    node.append(link);
-  } else {
-    node.append(el("div", "title", title));
-  }
-  const sub = subOf(item, full);
-  if (sub) node.append(el("div", "sub", sub));
+  const text = item.kind === "bot_result" ? `${resultMark(item)} ${clipped}` : clipped;
+  const isLink = item.kind === "link" && isHttp(item.url);
+  const title = isLink ? externalLink(item, text) : el("div", "title", text);
+  if (isLink) title.draggable = false; // a mouse swipe that starts on the title must not drag the link away
+  node.append(title);
+  const subText = subOf(item, full);
+  const sub = subText ? el("div", "sub", subText) : null;
+  if (sub) node.append(sub);
+  if (query != null) explainMatch(node, title, sub, item, query);
 
   const meta = el("div", "meta");
   const mark = (text, cls) => {
     if (meta.childNodes.length) meta.append(" · ");
     meta.append(el("span", cls, text));
   };
-  if (opts.markDone && !todo) mark("✓ готово", "ok");
+  if (query != null && !todo) mark("✓ готово", "ok");
   if (item.due_at) mark(`⏰ ${item.overdue ? "просрочено · " : ""}${fmtDue(item.due_at)}`, item.overdue ? "late" : null);
   if (item.enrichment_status === "pending") mark("⏳ разбираю");
   else if (item.enrichment_status === "failed") mark("⚠️ не разобрано", "late");

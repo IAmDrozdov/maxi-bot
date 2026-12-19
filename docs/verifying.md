@@ -94,8 +94,12 @@ stores the zone; a Section bar and «просрочено» on the notes Dashboa
 `/?item=<id>` opens that Item whatever is remembered, and `/?place=diary` opens «Дневник · записи»; a plain
 launch after either still opens what was remembered. In a row, «⋮», a right click and a long press open
 the same menu; «✓ Готово» there, or a swipe to the left, takes the row away at once, sends one `PATCH` and
-offers «↩ Вернуть» for 4 s; «✓» on the rail shows the «Готово» list. On the Item view the main button closes
-the Item and returns to the list. «Дневник · записи» opens on today's editor with five suggestion chips; «×» on a chip hides it, the next one moves up and the
+offers «↩ Вернуть» for 4 s; «✓» on the rail shows the «Готово» list. The circle in a row does the same in one
+click, the row folds up, a double click closes one Item only, and an undo during the fold leaves one row, not two.
+«→ Перенести…» sends one `PATCH` with the whole new Filing, and the rail's counts follow both ways. Search lists an
+Item once with its match marked («перевел» finds «перевёл»), and ↑ ↓ Enter work, also after coming back from an
+Item. On the Item view the main button closes the Item and returns to the list; a Link's quote opens into a field
+that keeps the focus and the typed text when a background answer lands. «Дневник · записи» opens on today's editor with five suggestion chips; «×» on a chip hides it, the next one moves up and the
 toast's «↩ Вернуть» brings it back (a reload keeps it hidden);
 tapping 🔥 twice sets and clears the Mark; «Неделя ›» opens the Week, where «+» moves an Entry into «Итоги
 недели» and the Month chip opens the Month, whose «+» moves a candidate into its Summary; a Day on the diary

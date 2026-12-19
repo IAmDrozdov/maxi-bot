@@ -4,6 +4,7 @@
 
 import {
   AuthError,
+  MOTION,
   api,
   attempt,
   confirmAction,
@@ -12,18 +13,21 @@ import {
   haptic,
   isHalted,
   keepSnapshot,
+  lessMotion,
+  plural,
   pollDelay,
   prefs,
   reconcile,
+  resize,
   savePrefs,
   setText,
   snapshot,
   tg,
   toast,
 } from "./core.js";
-import { OVERDUE, reenrichToast, row, sectionLabel } from "./cards.js";
+import { FROM_BOT, OTHER, OVERDUE, itemTitle, reenrichToast, row, sectionLabel } from "./cards.js";
 import { openDetail } from "./detail.js";
-import { openMenu } from "./nav.js";
+import { menuIsOpen, openMenu } from "./nav.js";
 import { attachRowActions } from "./rowactions.js";
 import { openSectionForm } from "./sections.js";
 
@@ -96,9 +100,9 @@ export async function mountNotes(root, ctx) {
   overlay.hidden = true;
   root.replaceChildren(main, overlay);
 
-  // This view's part of the title row: «◧», the Section and «🔍»; the Search field or «Секции · Готово» in place of
-  // the row.
-  const railToggle = el("button", "icon-btn", "◧");
+  // This view's part of the title row: the rail's button, the Section and «🔍»; the Search field or «Секции · Готово»
+  // in place of the row.
+  const railToggle = el("button", "icon-btn rail-toggle");
   railToggle.setAttribute("aria-label", "Полоса секций");
   const searchButton = el("button", "icon-btn", "🔍");
   searchButton.setAttribute("aria-label", "Поиск");
@@ -115,6 +119,7 @@ export async function mountNotes(root, ctx) {
   const railButtons = new Map(); // slug -> button
   const railOverdue = railButton("⏰", "Просрочено", () => pick(OVERDUE));
   railOverdue.style.setProperty("--chip", "var(--danger)");
+  railOverdue.classList.add("late");
   const railDone = railButton("✓", "Готово", toggleDone);
   railDone.classList.add("done");
   railDone.style.setProperty("--chip", "var(--good)");
@@ -155,13 +160,20 @@ export async function mountNotes(root, ctx) {
   // The Items on screen: the results while searching, else the selected Section's.
   const shownItems = () => (searching() ? state.results.items : (groups.get(selected())?.items ?? []));
 
-  // A rail button: a mark over a caption, the start of its label unless one is given.
+  // A rail button: a mark and the number of Items over a caption, the start of its label unless one is given.
   function railButton(mark, label, onclick, cap = label) {
     const button = el("button");
-    button.append(el("span", "mark", mark), el("span", "cap", capOf(cap)));
+    const face = el("span", "face");
+    face.append(el("span", "mark", mark), el("span", "n"));
+    button.append(face, el("span", "cap", capOf(cap)));
     button.setAttribute("aria-label", label);
     button.onclick = onclick;
     return button;
+  }
+
+  function setRailCount(button, n) {
+    setText(button.querySelector(".n"), n > 99 ? "99+" : n ? String(n) : "");
+    button.setAttribute("aria-description", `${n} ${plural(n, "запись", "записи", "записей")}`);
   }
 
   // A Section's caption: its name, «✓» on the done list, the number of Items.
@@ -182,22 +194,25 @@ export async function mountNotes(root, ctx) {
 
   // --- groups --------------------------------------------------------------
 
-  // A Section's rows, plus its two other faces: the caption over its Search results and its row in edit mode.
+  // A list of rows on screen: a Section's, or the Search results.
+  function makeRows() {
+    return {
+      list: el("div", "rows"),
+      nodes: new Map(), // id -> { sig, node }
+      leaving: new Map(), // id -> the row of an Item no longer listed, while it folds up
+    };
+  }
+
+  // A Section's rows and its row in edit mode.
   function makeGroup(section) {
     const g = { slug: section.slug, section, items: [], total: 0, loaded: false, loading: false, failed: false };
     g.held = false; // `items` is this launch's list for the Status shown: the kept one is older
     g.ticket = 0;
-    g.nodes = new Map(); // id -> { sig, node }
-    g.list = el("div", "rows");
+    Object.assign(g, makeRows());
     g.note = el("p", "empty");
     g.more = el("button", "btn wide ghost", "Ещё");
     // After a failed first page "Повторить" starts over; after a failed later page it asks for that page again.
     g.more.onclick = () => loadGroup(g, g.failed && !g.items.length);
-
-    g.found = el("section", "group");
-    g.foundHead = makeHead("div");
-    g.foundHead.st.hidden = true;
-    g.found.append(g.foundHead.node);
 
     g.node = el("section", "group");
     const head = el("div", "group-head");
@@ -217,19 +232,29 @@ export async function mountNotes(root, ctx) {
     return g;
   }
 
-  function rowFor(g, item, marked) {
-    const sig = JSON.stringify(item) + marked;
-    const hit = g.nodes.get(item.id);
+  function rowFor(rows, item, query) {
+    const sig = JSON.stringify([item, query]);
+    const hit = rows.nodes.get(item.id);
     if (hit && hit.sig === sig) return hit.node;
-    const node = row(item, { markDone: marked });
-    g.nodes.set(item.id, { sig, node });
+    const node = row(item, { query });
+    rows.nodes.set(item.id, { sig, node });
     return node;
   }
 
-  function fillList(g, items, marked) {
+  function fillList(rows, items, query = null) {
     const live = new Set(items.map((item) => item.id));
-    for (const id of g.nodes.keys()) if (!live.has(id)) g.nodes.delete(id);
-    reconcile(g.list, items.map((item) => rowFor(g, item, marked))); // prettier-ignore
+    for (const id of rows.nodes.keys()) if (!live.has(id)) rows.nodes.delete(id);
+    const nodes = items.map((item) => rowFor(rows, item, query));
+    for (const [id, node] of rows.leaving) {
+      if (live.has(id)) {
+        rows.leaving.delete(id); // it is back before its row was gone
+        continue;
+      }
+      let next = node.nextElementSibling; // a row on its way out keeps its place among the others
+      while (next && !nodes.includes(next)) next = next.nextElementSibling;
+      nodes.splice(next ? nodes.indexOf(next) : nodes.length, 0, node);
+    }
+    reconcile(rows.list, nodes);
   }
 
   function groupNote(g) {
@@ -240,21 +265,47 @@ export async function mountNotes(root, ctx) {
 
   // The selected Section: its rows or a line saying why there are none, then «Ещё».
   function listNodes(g) {
-    fillList(g, g.items, false);
+    fillList(g, g.items);
     setText(g.note, groupNote(g));
     g.more.disabled = g.loading;
     setText(g.more, g.failed ? "Повторить" : "Ещё");
-    const nodes = [g.items.length ? g.list : g.note];
+    const nodes = [g.items.length || g.leaving.size ? g.list : g.note];
     if (g.loaded && (g.failed || g.items.length < g.total)) nodes.push(g.more);
     return nodes;
   }
 
-  function foundNode(g, items) {
-    setText(g.foundHead.name, sectionLabel(g.section));
-    setText(g.foundHead.n, String(items.length));
-    fillList(g, items, true);
-    if (g.list.parentNode !== g.found) g.found.append(g.list);
-    return g.found;
+  // The Search results: every Item once, what is left to do first, the number found and the keys over them.
+  const found = { ...makeRows(), bar: el("div", "found-bar"), count: el("strong"), pointed: null };
+  found.bar.append(found.count, el("span", "keys", "↑ ↓ выбрать   ↵ открыть"));
+
+  function foundNodes() {
+    const { items, total } = state.results;
+    if (!items.length) return [];
+    setText(found.count, `Найдено ${total}`);
+    const sorted = ["todo", "done"].flatMap((status) => items.filter((item) => item.status === status));
+    resize(found.list, () => fillList(found, sorted, state.query));
+    if (!found.nodes.has(found.pointed)) found.pointed = null;
+    for (const [id, { node }] of found.nodes) node.classList.toggle("pointed", id === found.pointed);
+    return [found.bar, found.list];
+  }
+
+  // ↑ and ↓ pick a result, Enter opens it; the field may have the focus or have lost it. True if the key was used.
+  function resultKey(key) {
+    const focus = document.activeElement;
+    if (!searching() || menuIsOpen() || (focus !== search && focus !== document.body)) return false;
+    if (state.query !== search.value.trim()) return false; // the results on screen answer an older text
+    const ids = [...found.list.children].map((node) => Number(node.dataset.id));
+    const at = ids.indexOf(found.pointed);
+    if (key === "Enter") {
+      const item = state.results.items.find(({ id }) => id === found.pointed);
+      if (item) openItem(item);
+      return Boolean(item);
+    }
+    if (!ids.length || (key !== "ArrowDown" && key !== "ArrowUp")) return false;
+    found.pointed = ids[Math.max(0, Math.min(ids.length - 1, key === "ArrowDown" ? at + 1 : at - 1))];
+    render();
+    found.nodes.get(found.pointed).node.scrollIntoView({ block: "nearest" });
+    return true;
   }
 
   function editNode(g) {
@@ -263,18 +314,6 @@ export async function mountNotes(root, ctx) {
     setText(g.label, sectionLabel(g.section));
     setText(g.count, String(g.section.todo_count || 0));
     return g.node;
-  }
-
-  // Search results by Section: an Item filed under two Sections shows under both (ADR-0002).
-  function resultsBySection() {
-    const found = new Map();
-    for (const item of state.results.items) {
-      for (const section of item.sections) {
-        if (!found.has(section.slug)) found.set(section.slug, []);
-        found.get(section.slug).push(item);
-      }
-    }
-    return found;
   }
 
   function paintHead({ node, name, st, n }, g) {
@@ -289,20 +328,23 @@ export async function mountNotes(root, ctx) {
   function renderRail(slug) {
     const nodes = [];
     if (overdue.section.todo_count > 0 || slug === OVERDUE) nodes.push(railOverdue);
+    setRailCount(railOverdue, overdue.section.todo_count);
     for (const section of state.sections) {
+      const n = section[state.status + "_count"] || 0;
       let button = railButtons.get(section.slug);
       if (!button) {
         button = railButton("", section.name, () => pick(section.slug));
         railButtons.set(section.slug, button);
       }
-      setText(button.firstChild, markOf(section));
+      setText(button.querySelector(".mark"), markOf(section));
       setText(button.lastChild, capOf(section.name));
+      setRailCount(button, n);
       button.setAttribute("aria-label", section.name);
       button.title = section.name;
       button.style.setProperty("--chip", section.color);
       button.classList.toggle("abbr", !section.emoji);
       button.classList.toggle("on", section.slug === slug);
-      button.classList.toggle("dim", !section.todo_count);
+      button.classList.toggle("dim", !n);
       nodes.push(button);
     }
     for (const key of railButtons.keys()) if (!groups.has(key)) railButtons.delete(key);
@@ -338,20 +380,21 @@ export async function mountNotes(root, ctx) {
     const slugs = new Set(state.sections.map((section) => section.slug));
     for (const slug of groups.keys()) if (slug !== OVERDUE && !slugs.has(slug)) groups.delete(slug);
 
-    const found = searching() ? resultsBySection() : null;
-    const plain = !found && !state.editing; // one Section's rows, under the rail or the Section menu
+    const results = searching();
+    const plain = !results && !state.editing; // one Section's rows, under the rail or the Section menu
     const slug = selected();
-    const next = state.editing ? "edit" : found ? "search" : `${slug}:${state.status}`;
-    if (next !== face) rowActions?.close();
+    const next = state.editing ? "edit" : results ? "search" : `${slug}:${state.status}`;
+    if (next !== face) {
+      rowActions?.close();
+      for (const g of groups.values()) g.leaving.clear(); // another list is on screen: nothing left to fold up
+    }
     face = next;
     const current = plain ? (groups.get(slug) ?? null) : null;
     let nodes = [];
     if (state.editing) {
       nodes = state.sections.map((section) => editNode(groups.get(section.slug)));
-    } else if (found) {
-      nodes = state.sections
-        .filter((section) => found.has(section.slug))
-        .map((section) => foundNode(groups.get(section.slug), found.get(section.slug)));
+    } else if (results) {
+      nodes = foundNodes();
     } else if (current) {
       nodes = listNodes(current);
     }
@@ -366,11 +409,11 @@ export async function mountNotes(root, ctx) {
     secButton.node.hidden = !current || state.rail;
     if (current) for (const head of [secHead, secButton]) paintHead(head, current);
     addButton.hidden = !state.editing;
-    const capped = found && state.results.total > state.results.items.length;
+    const capped = results && state.results.total > state.results.items.length;
     notice.hidden = !capped;
     if (capped) setText(notice, `Показаны первые ${state.results.items.length} из ${state.results.total}. Уточни запрос.`);
     empty.hidden = nodes.length > 0;
-    setText(empty, found ? "Ничего не нашлось." : sectionsFailed ? "Не удалось загрузить секции." : "Загрузка…");
+    setText(empty, results ? "Ничего не нашлось." : sectionsFailed ? "Не удалось загрузить секции." : "Загрузка…");
     retryButton.hidden = !(sectionsFailed && !nodes.length);
     paintBar();
     schedulePoll();
@@ -447,6 +490,7 @@ export async function mountNotes(root, ctx) {
     const ticket = ++searchTicket;
     const data = await attempt(() => api("/notes/items?" + new URLSearchParams(LISTS.search(query).params)));
     if (ticket !== searchTicket || !data || query !== search.value.trim()) return; // what is typed now wins
+    if (query !== state.query) found.pointed = null;
     state.query = query;
     state.results = data;
     render();
@@ -622,7 +666,8 @@ export async function mountNotes(root, ctx) {
     searchTimer = setTimeout(() => runSearch(query), SEARCH_DELAY_MS);
   };
   search.onkeydown = (event) => {
-    if (event.key === "Enter") search.blur(); // closes the keyboard; the results are already there
+    // closes the keyboard; the results are already there. With one picked by ↑ ↓, Enter opens it (resultKey).
+    if (event.key === "Enter" && found.pointed == null) search.blur();
   };
 
   function openSearch() {
@@ -640,6 +685,7 @@ export async function mountNotes(root, ctx) {
     state.query = "";
     state.results = null;
     state.searchOpen = false;
+    found.pointed = null;
   }
 
   searchButton.onclick = openSearch;
@@ -681,7 +727,12 @@ export async function mountNotes(root, ctx) {
       else stopEditing();
       return;
     }
-    if (event.metaKey || event.ctrlKey || event.altKey || /^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+    if (resultKey(event.key)) {
+      event.preventDefault();
+      return;
+    }
+    if (/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName)) return;
     if (event.key === "/" || (event.code === "Slash" && !event.shiftKey)) {
       event.preventDefault();
       openSearch();
@@ -799,7 +850,7 @@ export async function mountNotes(root, ctx) {
       state.results.items = state.results.items.filter((item) => item.id !== id);
       state.results.total -= before - state.results.items.length;
     }
-    if (gone) moveCounts(gone, gone.status, null);
+    if (gone) moveCounts(gone, null);
   }
 
   function itemDeleted(id) {
@@ -828,14 +879,58 @@ export async function mountNotes(root, ctx) {
     }
   }
 
-  // The Section counts follow a change at once; `to` null: the Item is gone.
-  function moveCounts(item, from, to) {
-    for (const { slug } of item.sections) {
-      const section = state.sections.find((known) => known.slug === slug);
-      if (!section) continue;
-      section[from + "_count"] = Math.max(0, (section[from + "_count"] || 0) - 1);
-      if (to) section[to + "_count"] = (section[to + "_count"] || 0) + 1;
+  // The Section counts follow a change at once; `after` null: the Item is gone.
+  function moveCounts(before, after) {
+    for (const [item, step] of [[before, -1], [after, 1]]) { // prettier-ignore
+      for (const { slug } of item?.sections ?? []) {
+        const section = state.sections.find((known) => known.slug === slug);
+        const key = item.status + "_count";
+        if (section) section[key] = Math.max(0, (section[key] || 0) + step);
+      }
     }
+  }
+
+  // Runs a change made here and shows it: a row that left the list on screen folds up, one that came back unfolds.
+  // The change itself never waits for this. `closed`: the rows that leave were closed, so their circles fill first.
+  function animated(change, closed = false) {
+    const g = groups.get(selected());
+    if (!g || searching() || state.editing || !listCol.offsetHeight || lessMotion()) {
+      change();
+      render();
+      return;
+    }
+    const before = new Set(g.items.map((item) => item.id));
+    change();
+    const after = new Set(g.items.map((item) => item.id));
+    for (const id of before) if (!after.has(id)) foldRow(g, id, closed);
+    const back = [...after].filter((id) => !before.has(id)).map((id) => [id, g.leaving.get(id)?.offsetHeight ?? 0]);
+    render();
+    for (const [id, height] of back) {
+      const node = g.nodes.get(id)?.node;
+      const full = node?.offsetHeight;
+      if (full) node.animate([{ height: `${height}px`, opacity: 0 }, { height: `${full}px`, opacity: 1 }], MOTION); // prettier-ignore
+    }
+  }
+
+  function foldRow(g, id, closed) {
+    const node = g.nodes.get(id)?.node;
+    if (!node?.offsetHeight) return;
+    const height = `${node.offsetHeight}px`;
+    node.inert = true;
+    node.classList.add("leaving");
+    node.classList.toggle("closed", closed);
+    g.leaving.set(id, node);
+    const frames = [
+      { height, opacity: 1 },
+      { height, opacity: 1, offset: closed ? 0.2 : 0, easing: MOTION.easing },
+      { height: "0px", marginBottom: "-1px", opacity: 0 }, // and the hairline under it
+    ];
+    const done = () => {
+      if (g.leaving.get(id) !== node) return;
+      g.leaving.delete(id);
+      render();
+    };
+    node.animate(frames, { duration: MOTION.duration, fill: "forwards" }).finished.then(done, done);
   }
 
   // A change is on its way to the server: a list read sent before it would bring the old state back, so every
@@ -859,24 +954,24 @@ export async function mountNotes(root, ctx) {
     settle();
   }
 
-  // One Status change: `next` shows at once (back at `places` if it returns to a list), the server's item replaces
-  // it, and a refusal brings `item` back. Resolves to the server's item, or null.
-  async function writeStatus(item, next, body, places) {
+  // One change of an Item's Status or Sections: `next` shows at once (back at `places` if it returns to a list), the
+  // server's item replaces it, and a refusal brings `item` back. Resolves to the server's item, or null.
+  async function writeItem(item, next, body, places) {
     const was = placesOf(item.id);
-    applyChange(next);
-    putBack(next, places);
-    moveCounts(item, item.status, next.status);
-    render();
+    const apply = (from, to, at) => {
+      applyChange(to);
+      putBack(to, at);
+      moveCounts(from, to);
+    };
+    animated(() => apply(item, next, places), item.status === "todo" && next.status === "done");
     beginWrite();
     const updated = await attempt(() => api(`/notes/items/${item.id}`, { method: "PATCH", body }));
     if (updated) {
       applyChange(updated);
+      render();
     } else {
-      applyChange(item);
-      putBack(item, was);
-      moveCounts(item, next.status, item.status);
+      animated(() => apply(next, item, was));
     }
-    render();
     endWrite();
     return updated ?? null;
   }
@@ -889,18 +984,68 @@ export async function mountNotes(root, ctx) {
     haptic("select");
     const places = placesOf(item.id);
     const next = { ...item, ...extra, status, overdue: status === "todo" && item.overdue };
-    const write = writeStatus(item, next, { ...extra, status }, []);
+    const write = writeItem(item, next, { ...extra, status }, []);
     const undo = async () => {
       const updated = await write;
       if (!updated) return;
       const back = { ...updated, status: item.status, overdue: item.overdue };
-      writeStatus(updated, back, { status: item.status }, places);
+      writeItem(updated, back, { status: item.status }, places);
     };
     if (status === "done") toast("Закрыто", { action: undo, label: "↩ Вернуть" });
     else toast("Возвращено в «Сделать»", { action: undo, label: "Отменить" });
     const taken = Boolean(await write);
     if (taken) haptic("success");
     return taken;
+  }
+
+  // --- «Перенести…»: the Section on screen hands the Item to another one, and its other Sections stay ---
+
+  // Where it can go. Nowhere from a list that is not one of its Sections (Search, «Просрочено»), nor out of From
+  // the bot, which a BotResult never leaves (notes ADR-0013).
+  function targetsOf(item) {
+    const here = selected();
+    const own = new Set(item.sections.map((section) => section.slug));
+    if (searching() || here === FROM_BOT || !own.has(here)) return [];
+    const barred = item.kind === "bot_result" ? [FROM_BOT, OTHER] : [FROM_BOT];
+    return state.sections.filter((section) => !own.has(section.slug) && !barred.includes(section.slug));
+  }
+
+  function openMove(item) {
+    const from = item.sections.find((section) => section.slug === selected());
+    const anchor = groups.get(selected())?.nodes.get(item.id)?.node.querySelector(".more");
+    const targets = targetsOf(item);
+    if (!from || !anchor || !targets.length) return; // the list moved on while the menu was up
+    const stay = item.sections.filter((section) => section !== from);
+    const head = el("div", "sheet-head");
+    head.append(el("div", "what", itemTitle(item)), el("div", "name", `Перенести из «${from.name}»`));
+    if (stay.length) head.append(el("div", "note", `Останется в ${stay.map((s) => `«${s.name}»`).join(", ")}`));
+    openMenu(
+      anchor,
+      [
+        { node: head },
+        { sep: true },
+        ...targets.map((to) => ({ icon: markOf(to), label: to.name, run: () => moveItem(item, [...stay, to], to) })),
+        { sep: true },
+        { label: "Отмена", tone: "cancel", run: () => {} },
+      ],
+      { align: "right", sheet: true },
+    );
+  }
+
+  async function moveItem(item, sections, to) {
+    haptic("select");
+    const places = placesOf(item.id);
+    const slugs = (list) => list.map((section) => section.slug);
+    const footnote = (item.footnote ?? []).filter((section) => section.slug !== to.slug);
+    const write = writeItem(item, { ...item, sections, footnote }, { sections: slugs(sections) }, []);
+    const undo = async () => {
+      const updated = await write;
+      if (!updated) return;
+      const back = { ...updated, sections: item.sections, footnote: item.footnote };
+      writeItem(updated, back, { sections: slugs(item.sections) }, places);
+    };
+    toast(`Перенесено в «${to.name}»`, { action: undo, label: "↩ Вернуть" });
+    if (await write) haptic("success");
   }
 
   // The bot replies to the original message within a couple of seconds; the app gets out of the way.
@@ -930,8 +1075,7 @@ export async function mountNotes(root, ctx) {
       return true;
     });
     if (gone) {
-      dropItem(item.id);
-      render();
+      animated(() => dropItem(item.id));
       toast("Удалено");
     }
     endWrite();
@@ -943,6 +1087,8 @@ export async function mountNotes(root, ctx) {
     done: (item) => setItemStatus(item, "done"),
     undone: (item) => setItemStatus(item, "todo"),
     remind: (item) => openItem(item, { focus: "due" }),
+    canMove: (item) => targetsOf(item).length > 0,
+    move: openMove,
     sections: (item) => openItem(item, { focus: "sections" }),
     show: showInChat,
     reenrich,

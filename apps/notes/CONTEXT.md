@@ -128,7 +128,7 @@ One of the two Modes of the notes Place (the other lists Items), infographics on
 _Avoid_: overview, home, stats, обзор
 
 **Search**:
-Finding Items in the Mini App by the words in their text fields, across every Section and both Statuses.
+Finding Items in the Mini App by the words in their text fields, across every Section and both Statuses; each Item comes up once.
 _Avoid_: filter, find, lookup
 
 **Zone**:

@@ -1,4 +1,4 @@
-// Дашборд: todo headline, two day heatmaps on one scale, Section bars. Only a Section bar and «просрочено» are tappable.
+// Дашборд: todo headline, Section bars, two day heatmaps on one scale. Only a Section bar and «просрочено» are tappable.
 
 import { AuthError, api, attempt, el, handleError, keepSnapshot, setText, slot, snapshot } from "./core.js";
 
@@ -108,10 +108,11 @@ function buildDashboard(onSection, onOverdue) {
   const captured = el("section", "box");
   const done = el("section", "box");
   const bars = el("section", "box");
-  for (const [box, title] of [[captured, "Добавлено"], [done, "Готово"], [bars, "Секции"]]) { // prettier-ignore
+  bars.classList.add("pick");
+  for (const [box, title] of [[bars, "Выбрать секцию"], [captured, "Добавлено"], [done, "Готово"]]) { // prettier-ignore
     box.append(el("h3", null, title), el("div", "box-body"));
   }
-  node.append(headline, hint, captured, done, bars);
+  node.append(headline, hint, bars, captured, done); // picking what to do comes before looking back
   const bodyOf = (box) => box.lastChild;
 
   function update(board, sections) {

@@ -1,4 +1,4 @@
-// The top bar («◧ Место · режим ▾ … действия») and the popup menu every list and screen shares (ADR-021).
+// The top bar («Место · режим ▾ … действия») and the popup menu every list and screen shares (ADR-021).
 
 import { el, haptic } from "./core.js";
 
@@ -10,6 +10,8 @@ let closeOpen = null; // closes the menu on screen
 export function closeMenu() {
   closeOpen?.();
 }
+
+export const menuIsOpen = () => closeOpen != null;
 
 function itemNode(item, close) {
   if (item.sep) return el("div", "menu-sep");
@@ -30,11 +32,13 @@ function itemNode(item, close) {
 
 // Shows a menu under `anchor`, or with its corner at opts.at = { x, y } (window coordinates). items:
 // { label, run, icon, note, tone: "good" | "danger", on, dim, color } | { sep: true } | { node } (a ready row).
-// A click outside or Esc closes it; the anchor carries the class `open` meanwhile.
-export function openMenu(anchor, items, { align = "left", at = null } = {}) {
+// A click outside or Esc closes it; the anchor carries the class `open` meanwhile. opts.sheet: a wider menu with a
+// heading of its own over a dimmed page.
+export function openMenu(anchor, items, { align = "left", at = null, sheet = false } = {}) {
   closeMenu();
   const menu = document.getElementById("menu");
-  const veil = el("div", "menu-veil");
+  const veil = el("div", sheet ? "menu-veil dimmed" : "menu-veil");
+  menu.classList.toggle("sheet", sheet);
 
   function close() {
     if (closeOpen !== close) return;
