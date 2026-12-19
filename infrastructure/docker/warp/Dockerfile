@@ -1,35 +1,27 @@
 # Optional Cloudflare WARP egress for yt-dlp (ADR-014): wgcf registers, wireproxy serves SOCKS5.
+# Both are built here: their releases lag behind Go's security fixes (ADR-027).
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+ARG TARGETOS
+ARG TARGETARCH
+# The module proxy checks every download against the Go checksum database.
+WORKDIR /src
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go mod init build && \
+    go get github.com/ViRb3/wgcf/v2@v2.3.1 github.com/windtf/wireproxy/cmd/wireproxy@v1.1.3 \
+      github.com/andybalholm/brotli@v1.2.7 github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.64.0 && \
+    export CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" && \
+    go build -ldflags='-s -w' -o /out/wgcf github.com/ViRb3/wgcf/v2 && \
+    go build -ldflags='-s -w -X main.version=v1.1.3' -o /out/wireproxy github.com/windtf/wireproxy/cmd/wireproxy
+
 FROM alpine:3.22
 
-ARG TARGETARCH
-ARG WGCF_VERSION=2.3.0
-ARG WIREPROXY_VERSION=1.1.3
-
-# sha256 values are from each release's own checksums.txt; bump them with the versions.
 RUN set -eu; \
-    case "$TARGETARCH" in \
-      amd64) \
-        wgcf_sha=01614e38c0eb5f3405232e71cfaf02d64d4809e4988ad8f5a8071af16d193405; \
-        wireproxy_sha=e88c1d090740373fc606c1bafd81d9a5eadc642cce5667616e20e9d7a444f51c ;; \
-      arm64) \
-        wgcf_sha=dcadadc42bcc410a4032a6d1c0490ea510e199f0aaaee397dc1aa0fbd27038e8; \
-        wireproxy_sha=370e00bd2167960d1ecd1c3c1439715bbaa94a0a110a2040468670c9af6021b6 ;; \
-      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
-    esac; \
     apk add --no-cache ca-certificates; \
-    wget -q -O /usr/local/bin/wgcf \
-      "https://github.com/ViRb3/wgcf/releases/download/v${WGCF_VERSION}/wgcf_${WGCF_VERSION}_linux_${TARGETARCH}"; \
-    wget -q -O /tmp/wireproxy.tar.gz \
-      "https://github.com/windtf/wireproxy/releases/download/v${WIREPROXY_VERSION}/wireproxy_linux_${TARGETARCH}.tar.gz"; \
-    echo "${wgcf_sha}  /usr/local/bin/wgcf" | sha256sum -c -; \
-    echo "${wireproxy_sha}  /tmp/wireproxy.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/wireproxy.tar.gz -C /usr/local/bin wireproxy; \
-    rm /tmp/wireproxy.tar.gz; \
-    chmod 0755 /usr/local/bin/wgcf /usr/local/bin/wireproxy; \
     adduser -D -u 10002 warp; \
     mkdir -p /data; \
     chown warp:warp /data
 
+COPY --from=build /out/wgcf /out/wireproxy /usr/local/bin/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod 0755 /entrypoint.sh
 

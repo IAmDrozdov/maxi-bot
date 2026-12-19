@@ -115,7 +115,7 @@ ssh "${SSH_OPTS[@]}" "root@$IP" "
     chown -R $APP_UID:$APP_UID /data
   $COMPOSE up -d --remove-orphans
   docker image prune -f
-  docker builder prune -f --filter until=24h
+  docker builder prune -f --filter until=168h
 "
 
 echo "==> waiting for the services to come up"

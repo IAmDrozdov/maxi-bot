@@ -13,8 +13,8 @@ single DigitalOcean droplet.
     Telegram-signed data from the Owner. Published on the droplet's loopback
     (`127.0.0.1:8083`) for the health check only
   - `funnel` (optional) — the Tailscale Funnel sidecar that publishes `miniapp` over HTTPS
-    through an outbound tunnel; its image is the pinned `tailscale/tailscale` release plus
-    Alpine's fixes (`docker/tailscale/Dockerfile`)
+    through an outbound tunnel; its image is the pinned `tailscale/tailscale` release with
+    its binaries rebuilt on a current Go (ADR-027), plus Alpine's fixes (`docker/tailscale/Dockerfile`)
   - `warp` (optional) — the YouTube egress sidecar (ADR-014)
 - **sqlite** lives on the named volume `appdata` (`/data/telegram_bot.sqlite3`,
   `/data/notes.sqlite3`, `/data/diary.sqlite3`);
@@ -112,7 +112,7 @@ A deploy that changes the image tags the one that was running as `maxi_bot:previ
 on the same UTC day with no changes leaves `previous` alone and restarts nothing (a leftover
 `maxi_bot:before-build` tag is then normal: it names the image the running containers still use).
 The first deploy of a new day rebuilds the OS upgrade layer, so it moves `previous` and restarts
-the containers even with no code change. Build cache older than a day is dropped. To roll back
+the containers even with no code change. Build cache older than a week is dropped. To roll back
 without rebuilding:
 
 ```bash
@@ -148,9 +148,11 @@ becomes `maxi-bot-1` and the URL no longer matches: delete the old machine in th
 Never delete the live `maxi-bot` machine: the sidecar's release (v1.106) exits when its node is
 gone, and the auth key is single-use.
 
-The Tailscale release is the `FROM` tag in `docker/tailscale/Dockerfile`. Raise it and deploy when a
-[Tailscale security bulletin](https://tailscale.com/security-bulletins) names a fix; the weekly scan
-(ADR-026) reports a fixable Go finding in `funnel`. The node keeps its identity across the upgrade.
+The Tailscale release is `TAILSCALE_VERSION` in `docker/tailscale/Dockerfile`, compiled there
+(ADR-027). Raise it and deploy when a
+[Tailscale security bulletin](https://tailscale.com/security-bulletins) names a fix, and raise the
+`FROM` tag once that image is published; the weekly scan (ADR-026) reports a fixable Go finding in
+`funnel`. The node keeps its identity across the upgrade.
 
 If your own computer is on the tailnet, Chrome on it cannot show the app inside Telegram Web (the
 name resolves to a private tailnet address, which Chrome refuses for a public page's frame). Phones

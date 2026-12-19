@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-09-30). Amends ADR-008 (firewall, deploy flow, image). Amended 2026-12-06:
 OS fixes in every image, a built Funnel image, a CPU cap on it (below).
+Amended 2026-12-19 by ADR-027: the Funnel binaries are compiled, and build cache is kept a week.
 
 ## Context
 

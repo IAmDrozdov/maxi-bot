@@ -11,7 +11,7 @@ the notes path or the deploy. Shorthand: `telegram_bot/x.py` and `handlers/x.py`
 |---|---|---|---|
 | `bot` | `telegram-bot` (`telegram_bot/__main__.py`) | Telegram long polling. Answers the Owner, prices cards, runs one job at a time (`worker.worker_loop`), and runs notes enrichment plus the notes sweeper, show loop, reminder loop and, once per start, the Thumbnail backfill, and the diary Nudge loop | `telegram_bot.sqlite3` rw, `notes.sqlite3` rw, `diary.sqlite3` rw (the `nudges` table only), OpenAI, YouTube, the web |
 | `miniapp` | `telegram-miniapp` (`telegram_bot/miniapp`) | The Mini App: a public static shell plus a signed JSON API for notes, the diary and usage, `127.0.0.1:8083` (ADR-016, ADR-020, ADR-021) | `telegram_bot.sqlite3` read, `notes.sqlite3` rw, `diary.sqlite3` rw (the only process that writes Entries, Marks and dismissed suggestions) |
-| `funnel` (profile) | `tailscale/tailscale` (pinned in `docker/tailscale/Dockerfile`) | Publishes `miniapp` over HTTPS through Tailscale Funnel, outbound only (ADR-016); half a vCPU (ADR-017) | `tsstate` volume |
+| `funnel` (profile) | `tailscale/tailscale`, binaries compiled (`docker/tailscale/Dockerfile`, ADR-027) | Publishes `miniapp` over HTTPS through Tailscale Funnel, outbound only (ADR-016); half a vCPU (ADR-017) | `tsstate` volume |
 | `warp` (profile) | wireproxy | SOCKS5 egress for yt-dlp only (ADR-014) | — |
 | — | `smoke`, `notes-smoke` | Terminal-only reference runs (ADR-001) | local files |
 
