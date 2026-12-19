@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from collections.abc import Awaitable, Callable
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
-from aiogram.exceptions import TelegramAPIError
+from aiogram.exceptions import TelegramAPIError, TelegramNetworkError
 from aiogram.types import BotCommand, MenuButtonDefault, MenuButtonWebApp, WebAppInfo
 
 from shared.config import settings
@@ -35,6 +36,17 @@ COMMANDS = [
 ]
 
 MENU_BUTTON_TEXT = "📒"  # Telegram adds its own app icon; a word would squeeze the message field
+
+
+async def insist[T](call: Callable[[], Awaitable[T]]) -> T:
+    """A start outlives a short network failure; a traceback here makes the audit roll back a deploy."""
+    for delay in (1, 2, 4, 8):
+        try:
+            return await call()
+        except TelegramNetworkError as exc:
+            log.warning("start: Telegram is not reachable, again in %s s: %s", delay, exc)
+            await asyncio.sleep(delay)
+    return await call()
 
 
 async def set_owner_menu_button(bot: Bot, owner: int) -> None:
@@ -98,9 +110,9 @@ async def _run() -> None:
     background: set[asyncio.Task[None]] = set()
 
     async def on_startup() -> None:
-        me = await bot.me()
+        me = await insist(bot.me)
         log.info("polling as @%s (id=%s)", me.username, me.id)
-        await bot.set_my_commands(COMMANDS)
+        await insist(lambda: bot.set_my_commands(COMMANDS))
         await set_owner_menu_button(bot, owner)
         task = asyncio.create_task(worker_loop(bot, queue))
         background.add(task)
