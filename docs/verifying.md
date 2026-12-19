@@ -114,6 +114,14 @@ should show every `/static/<build>/` file with `deliveryType: "cache"`, and the 
 the API answers (the snapshot). `curl -sI .../static/<build>/app.js` should say `immutable`, and
 `/` should say `no-cache` with an ETag.
 
+**Security audit** (`infrastructure/audit.py`, `infrastructure/security/`): a dry run reads production and every
+database for real, in a throwaway state folder. It sends nothing, fixes nothing and writes nothing
+to the droplet. Expect exit 0 and the text that bb shows, with five ✓ under «Прогон настоящий»:
+
+```bash
+SSH_KEY=~/.ssh/<key> uv run python infrastructure/audit.py run --dry-run
+```
+
 ## 3. Offline bot harness (routing, cards, callbacks, no token)
 
 Drive the real `Dispatcher` with synthetic updates and a recording session. This covers "who
@@ -220,9 +228,8 @@ $G ssh "$C exec -T bot notes-smoke https://youtu.be/dQw4w9WgXcQ"
   `docker stats --no-stream` should sit inside the memory caps. The bot gives Items without a Thumbnail one at
   every start (`notes: thumbnail backfill {'made': …}` in its log). `$C exec -T bot notes-thumbs`
   runs the same pass by hand.
-- **Rollback point:** a deploy that changes the image tags the one that was running as
-  `maxi_bot:previous`. To roll back, run `docker tag maxi_bot:previous maxi_bot:latest && $C up -d` on the droplet. Tag a
-  manual `maxi_bot:rollback-<n>` only to keep a point across more than one deploy, and take a
+- **Rollback point:** `./infrastructure/deploy.sh --rollback` puts back the images the last deploy
+  replaced (`infrastructure/README.md` "Deploy"). Tag a manual `maxi_bot:rollback-<n>` only to keep a point across more than one deploy, and take a
   Backup before a schema change (`SSH_KEY=… uv run python infrastructure/backup.py run --force`,
   ADR-018).
 

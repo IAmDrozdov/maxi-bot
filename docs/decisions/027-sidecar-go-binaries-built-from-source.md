@@ -1,7 +1,8 @@
 # ADR-027: The Funnel and warp Go binaries are built from source
 
 Status: Accepted (2026-12-19). Amends ADR-017 (Funnel image, build cache) and ADR-026 (what to do
-with a `funnel` or `warp` Go finding).
+with a `funnel` or `warp` Go finding). ADR-028's audit now does point 4 by itself, except a new
+`wgcf` or `wireproxy` release.
 
 ## Context
 

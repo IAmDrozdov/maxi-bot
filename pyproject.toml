@@ -29,3 +29,7 @@ ignore = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["shared", "doc_translator", "pdf_tts", "yt_dub", "notes", "diary", "telegram_bot", "smoke"]
+
+# infrastructure/ holds scripts, not a package: audit.py and backup.py import their siblings.
+[tool.ty.environment]
+extra-paths = ["infrastructure"]

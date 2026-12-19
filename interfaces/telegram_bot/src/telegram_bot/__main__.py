@@ -13,7 +13,7 @@ from aiogram.types import BotCommand, MenuButtonDefault, MenuButtonWebApp, WebAp
 from shared.config import settings
 from shared.obs import get_logger
 
-from . import db
+from . import audit_watchdog, db
 from .access import AccessMiddleware
 from .cards import CardBook, DropOfferMiddleware, LiveIntake
 from .diary_runtime import build_runtime as build_diary_runtime
@@ -105,6 +105,9 @@ async def _run() -> None:
         task = asyncio.create_task(worker_loop(bot, queue))
         background.add(task)
         task.add_done_callback(background.discard)
+        watchdog = asyncio.create_task(audit_watchdog.watch_loop(bot, owner))
+        background.add(watchdog)
+        watchdog.add_done_callback(background.discard)
         if notes is not None:
             notes.start_sweeper(bot)
             notes.start_show_loop(bot)

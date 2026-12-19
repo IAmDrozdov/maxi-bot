@@ -88,10 +88,12 @@ that first connection against the one in the DigitalOcean console for this dropl
 ./infrastructure/deploy.sh
 ```
 
-First a preflight, before the SSH port opens: trufflehog over the git history, the staged files
-and exactly the files rsync would ship, then `grype dir:. --only-fixed`, which fails on High. A
-finding stops the deploy; `SKIP_PREFLIGHT=1` skips the preflight for an emergency redeploy. The
-rest runs inside the SSH gate.
+First the security audit's word (ADR-028): one deploy at a time, none while a compromised package
+froze deploys, and a fresh audit when the last one failed or is older than 26 hours. A machine that
+never ran the audit skips this. Then a preflight, before the SSH port opens: trufflehog over the git
+history, the staged files and exactly the files rsync would ship (all but `rsync-excludes`), then
+`grype dir:. --only-fixed`, which fails on High. A finding stops the deploy; `SKIP_PREFLIGHT=1`
+skips the audit and the preflight for an emergency redeploy. The rest runs inside the SSH gate.
 
 Rsyncs the repo to `/opt/maxi_bot/src`, uploads **only** `OPENAI_API_KEY`,
 `TELEGRAM_BOT_TOKEN`, `OWNER_TELEGRAM_ID`, `LOG_LEVEL`, `YTDLP_PROXY` and the `BOT_*`/`NOTES_*`
@@ -108,16 +110,19 @@ Docker Hub to rebuild the base images. With `warp` on, the deploy ends by connec
 through it and restarts `warp` once if that fails: a recreated `warp` once came up with a tunnel
 that never completed its handshake (2026-12-06).
 
-A deploy that changes the image tags the one that was running as `maxi_bot:previous`; a re-run
-on the same UTC day with no changes leaves `previous` alone and restarts nothing (a leftover
-`maxi_bot:before-build` tag is then normal: it names the image the running containers still use).
-The first deploy of a new day rebuilds the OS upgrade layer, so it moves `previous` and restarts
-the containers even with no code change. Build cache older than a week is dropped. To roll back
-without rebuilding:
+A deploy that changes an image tags the one it replaced as `:previous` (`maxi_bot`,
+`maxi_bot_funnel`, `maxi_bot_warp`) and writes its name to `/opt/maxi_bot/replaced-images`; a re-run
+on the same UTC day with no changes leaves both alone and restarts nothing. The first deploy of a
+new day rebuilds the OS upgrade layer, so it moves `:previous` and restarts the containers even with
+no code change. Build cache older than a week is dropped. To roll back without rebuilding:
 
 ```bash
-./infrastructure/ssh-gate.sh ssh 'docker tag maxi_bot:previous maxi_bot:latest && docker compose -f /opt/maxi_bot/src/infrastructure/docker/docker-compose.yml up -d'
+./infrastructure/deploy.sh --rollback   # the images the last deploy replaced, and this tree's files
 ```
+
+It does not wait for the audit, only for a running deploy and a freeze. It ships the tree it runs
+from, so run it from the commit you go back to. A second rollback in a row
+changes nothing: only the last deploy can be undone this way.
 
 Fallback if an on-droplet build ever fails: build locally for amd64 and ship
 the image without a registry:
@@ -151,8 +156,8 @@ gone, and the auth key is single-use.
 The Tailscale release is `TAILSCALE_VERSION` in `docker/tailscale/Dockerfile`, compiled there
 (ADR-027). Raise it and deploy when a
 [Tailscale security bulletin](https://tailscale.com/security-bulletins) names a fix, and raise the
-`FROM` tag once that image is published; the weekly scan (ADR-026) reports a fixable Go finding in
-`funnel`. The node keeps its identity across the upgrade.
+`FROM` tag once that image is published; the security audit (ADR-028) does the first by itself. The
+node keeps its identity across the upgrade.
 
 If your own computer is on the tailnet, Chrome on it cannot show the app inside Telegram Web (the
 name resolves to a private tailnet address, which Chrome refuses for a public page's frame). Phones
@@ -228,22 +233,6 @@ uv run python infrastructure/backup.py uninstall
   infrastructure/backup.py run --source local` runs the whole pipeline on local databases. It sends
   no bot message: it logs "would send" instead.
 
-**Weekly vulnerability scan** (ADR-026). The same LaunchAgent scans production once a week, after
-its Backup. The package lists of the host and the containers and the Go binaries `tailscaled`,
-`wgcf` and `wireproxy` come over through the gate (about 35 MB), and grype checks them on this Mac.
-The bot messages the Owner "🛡 maxi-bot weekly scan …" only about new fixable High and Critical
-findings; ADR-026 says what to do about each kind.
-
-```bash
-SSH_KEY=~/.ssh/<key> uv run python infrastructure/backup.py scan --dry-run   # log the findings, send nothing
-SSH_KEY=~/.ssh/<key> uv run python infrastructure/backup.py scan             # scan now, message new findings
-```
-
-The state (the last good scan and its findings) is
-`~/Library/Application Support/maxi-bot-backup/state-vulnscan.json`, and the last inventory stays in
-`~/Library/Caches/maxi-bot-vulnscan/`. A failed scan is retried every 6 hours; three failures in a
-row send one "⚠️ maxi-bot weekly scan failed" message.
-
 **Restore** a chosen day. Files, voice messages and BotResults are not put back: they stay plain files under
 `files/`, and the bot keeps serving them through their `file_id` while its token is the same.
 
@@ -264,6 +253,35 @@ $G ssh "curl -fsS http://127.0.0.1:8083/healthz && $C logs --since 2m bot | grep
 Then open the Mini App and check the Items. Delete the `*.before-restore*` files on the volume once
 you are satisfied. The old `-wal` file moves with them: it belongs to the old database, and replaying
 it onto the restored file would corrupt it. `10001` is the container's `app` user.
+
+## Security audit
+
+bb on the Owner's Mac runs `audit.py run` at 00:00 and 12:00 (Warsaw, ADR-028). It compares what runs on
+the droplet, the lock files, the code and the infrastructure files with the vulnerability databases,
+sorts the news about our components, writes to the bot's chat when the Owner is needed, and prepares the
+mechanical fixes.
+
+```bash
+export SSH_KEY=~/.ssh/<key>
+uv run python infrastructure/audit.py run --dry-run    # throwaway state: no message, no fix, about a minute
+uv run python infrastructure/audit.py run              # a real run, as the schedule does it
+uv run python infrastructure/audit.py approve <fix-id> # or reject: the same as the buttons in bb
+uv run python infrastructure/audit.py unfreeze         # after a compromised package: allow deploys again
+```
+
+- **In bb:** the Automations tab, automation «Аудит безопасности». Each run shows what proves it was
+  real, what was checked and found, and the fix with its pipeline and the buttons «Выкатить» and
+  «Не надо». The plugin `security-watch` draws that view; without it bb shows the same as plain text. The
+  projects, their checks and the fix mode are in the plugin's settings.
+- **State:** `~/Library/Application Support/security-watch/`. `config.json` holds the projects, their checks and
+  `fixMode` (`ask`, `auto`, `off`); `runs/`, `fixes/` and `logs/` hold the records. Databases and the
+  last inventory are in `~/Library/Caches/security-watch/`.
+- **Needs on the Mac:** `grype`, `trufflehog`, `uv` and the `claude` CLI (it sorts the news).
+- **A failed run** exits 1 and closes deploys until a run passes. The third failure in a row sends one
+  message.
+- **The code:** `audit.py` is the command line, `security/engine.py` one run, `policy.py` the
+  decisions, `fixer.py` the recipes, gates and deploy, `vulns.py` the matching, `news.py` the news, and
+  `audit_inventory.sh` reads the droplet.
 
 ## Teardown
 

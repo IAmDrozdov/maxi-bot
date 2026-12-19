@@ -65,7 +65,8 @@ uv run python tools/check_layers.py
 
 ## grype (dependency vulnerabilities)
 
-`deploy.sh` runs it in its preflight, next to the secrets scan (ADR-017). By hand:
+`deploy.sh` runs it in its preflight, next to the secrets scan (ADR-017), and the security audit
+runs it over the droplet and the lock files twice a day (ADR-028). By hand:
 
 ```bash
 grype dir:. --only-fixed

@@ -72,10 +72,10 @@ that any internet client reaches before the Mini App checks a signature.
 4. **`maxi_bot:previous`** still moves only when the layers change, but the first deploy of a new
    day always changes them, so it moves then even with no code change.
 
-The weekly scan of what runs (ADR-026) reports what a deploy or a version bump would fix.
+The audit of what runs (ADR-028) finds what a deploy or a version bump would fix, and does it.
 
 + Every deploy brings Debian's and Alpine's newest fixes into the images.
 - The first deploy of a day takes 30–60 s longer and restarts the containers even with no code
   change.
-- Rolling the Funnel back means its old `FROM` tag and a deploy (or `docker tag
-  tailscale/tailscale:<old> maxi_bot_funnel:latest` and `up -d funnel` on the droplet).
+- `deploy.sh --rollback` puts back every image the last deploy replaced, the Funnel's included
+  (ADR-028).

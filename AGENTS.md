@@ -24,7 +24,7 @@ Monorepo of local AI workflows exposed through one job contract (`shared.job`, A
 - Deploy bot to droplet -> `.claude/skills/deploy-bot/SKILL.md` (slash: `/deploy-bot`)
 - Inspect production (status, logs, read-only SQL; `py` runs a probe script) -> `infrastructure/droplet.sh` (through the SSH gate)
 - Backup / restore -> `infrastructure/README.md` "Backups", `docs/decisions/018-daily-backup-pulled-to-the-owners-mac.md`
-- Weekly vulnerability scan of production, acting on its message -> `infrastructure/README.md` "Backups", `docs/decisions/026-weekly-vulnerability-scan.md`
+- Security audit (twice a day, fixes by itself), acting on its message -> `infrastructure/README.md` "Security audit", `docs/decisions/028-twice-daily-security-audit.md`
 - Change the bot's routing, cards or buttons -> `docs/runtime.md` (routing table, card lifecycle), then `docs/verifying.md` §3
 - Live test in the real chat (last rung, owner-approved script) -> `.claude/skills/live-test/SKILL.md` (slash: `/live-test`)
 - Refresh README.md and its pictures (manual, Owner-invoked) -> `.claude/skills/update-readme/SKILL.md` (slash: `/update-readme`)

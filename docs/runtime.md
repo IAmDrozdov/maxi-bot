@@ -9,7 +9,7 @@ the notes path or the deploy. Shorthand: `telegram_bot/x.py` and `handlers/x.py`
 
 | Service | Entry point | Does | Reads / writes |
 |---|---|---|---|
-| `bot` | `telegram-bot` (`telegram_bot/__main__.py`) | Telegram long polling. Answers the Owner, prices cards, runs one job at a time (`worker.worker_loop`), and runs notes enrichment plus the notes sweeper, show loop, reminder loop and, once per start, the Thumbnail backfill, and the diary Nudge loop | `telegram_bot.sqlite3` rw, `notes.sqlite3` rw, `diary.sqlite3` rw (the `nudges` table only), OpenAI, YouTube, the web |
+| `bot` | `telegram-bot` (`telegram_bot/__main__.py`) | Telegram long polling. Answers the Owner, prices cards, runs one job at a time (`worker.worker_loop`), and runs notes enrichment plus the notes sweeper, show loop, reminder loop and, once per start, the Thumbnail backfill, the diary Nudge loop, and the watchdog of the security audit | `telegram_bot.sqlite3` rw, `notes.sqlite3` rw, `diary.sqlite3` rw (the `nudges` table only), OpenAI, YouTube, the web |
 | `miniapp` | `telegram-miniapp` (`telegram_bot/miniapp`) | The Mini App: a public static shell plus a signed JSON API for notes, the diary and usage, `127.0.0.1:8083` (ADR-016, ADR-020, ADR-021) | `telegram_bot.sqlite3` read, `notes.sqlite3` rw, `diary.sqlite3` rw (the only process that writes Entries, Marks and dismissed suggestions) |
 | `funnel` (profile) | `tailscale/tailscale`, binaries compiled (`docker/tailscale/Dockerfile`, ADR-027) | Publishes `miniapp` over HTTPS through Tailscale Funnel, outbound only (ADR-016); half a vCPU (ADR-017) | `tsstate` volume |
 | `warp` (profile) | wireproxy | SOCKS5 egress for yt-dlp only (ADR-014) | — |
@@ -338,6 +338,14 @@ HMAC against `MINIAPP_INIT_SECRET`, requires `auth_date` under 24 h and admits o
 `apps/notes`. A re-enrich from the app flips the Item to `pending` and the bot's sweeper does
 the work. Edits made in the app do not change the reaction in the chat.
 A re-enrich sets the reaction again, to the Section the new Enrichment chose.
+
+## The security audit's watchdog
+
+The audit runs on the Owner's Mac (ADR-028), which can sleep. After each good run it writes
+`security_audit.json` beside the databases in the `appdata` volume. `audit_watchdog.watch_loop` in the bot
+reads it every 30 minutes and messages the Owner once when the last good run is older than 26 hours
+or a deploy has been running for over an hour; `security_audit_told.json` keeps what it has
+told. No file means that no audit was set up, and the watchdog stays silent.
 
 ## State that lives only in memory
 

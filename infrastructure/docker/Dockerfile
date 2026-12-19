@@ -38,6 +38,8 @@ ARG OS_REFRESH
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && rm -rf /var/lib/apt/lists/*
+# Nothing here uses the base image's pip, and it collects advisories that only Docker Hub can close.
+RUN /usr/local/bin/python -m pip uninstall -qy --root-user-action=ignore pip
 
 USER app
 CMD ["telegram-bot"]

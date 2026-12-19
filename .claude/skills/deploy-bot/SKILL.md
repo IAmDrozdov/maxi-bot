@@ -48,8 +48,11 @@ Full infra docs: `infrastructure/README.md` (ADR-008); what each service does:
    On a non-zero exit, the last `==>` line names the failing step: read the log's tail for a
    preflight, sync or build failure, and `./infrastructure/droplet.sh logs` (secrets redacted) for a
    container that did not come up. Edit nothing while it syncs: it ships the tree as it is.
-   It starts with a preflight (secrets in the git history and in the files to ship, then `grype`,
-   which fails on High) and stops there on a finding; `SKIP_PREFLIGHT=1` is for an emergency only.
+   It first asks the security audit (ADR-028): another deploy, a compromised package or a failed
+   audit stops it, and an audit older than 26 hours is run again first (about a minute; read its
+   text in the log). Then a preflight (secrets in the git history and in the files to ship, then
+   `grype`, which fails on High) stops it on a finding. `SKIP_PREFLIGHT=1` skips both and is for an
+   emergency only.
    A no-change deploy restarts nothing; a changed `uv.lock` or Dockerfile adds an on-droplet
    `docker compose build`. It waits for the bot and the Mini App, then checks the public Mini App
    URL when Funnel is on (a warning, not a failure: the first certificate can take minutes). A
@@ -73,5 +76,5 @@ Full infra docs: `infrastructure/README.md` (ADR-008); what each service does:
 
 ## Rollback
 
-[rollback.md](rollback.md): the fast `maxi_bot:previous` rollback, going further back, and why the
+[rollback.md](rollback.md): the fast `deploy.sh --rollback`, going further back, and why the
 data survives a deploy.
