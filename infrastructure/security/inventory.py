@@ -211,6 +211,13 @@ def lock_files(root: Path) -> list[Component]:
 # --- The live server -----------------------------------------------------------------------
 
 
+SSH_ERRORS = {
+    b"Permission denied": "сервер не принял ключ SSH",
+    b"timed out": "сервер не ответил по SSH",
+    b"Connection refused": "сервер не принимает SSH",
+}
+
+
 def pull_server(own: set[str], folder: str = "server") -> Server:
     """One read-only SSH call; every running container must be readable, or the audit fails."""
     script = (REPO / "infrastructure" / "audit_inventory.sh").read_text()
@@ -220,8 +227,9 @@ def pull_server(own: set[str], folder: str = "server") -> Server:
     except TimeoutError as e:
         raise StageError("server", f"сервер не отдал список версий: {e}") from e
     if done.returncode != 0:
-        errors = [x for x in done.stderr.splitlines() if b"ssh-gate: port 22" not in x]
-        raise StageError("server", f"список версий не получен: {last_line(b'\n'.join(errors))}")
+        errors = b"\n".join(x for x in done.stderr.splitlines() if b"ssh-gate: port 22" not in x)
+        known = next((text for words, text in SSH_ERRORS.items() if words in errors), None)
+        raise StageError("server", known or f"список версий не получен: {last_line(errors)}")
     root = CACHE / (folder + ("-dry" if DRY else ""))  # an audit and a fix may read at once
     shutil.rmtree(root, ignore_errors=True)
     root.mkdir(parents=True)
