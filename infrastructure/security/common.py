@@ -10,6 +10,7 @@ import os
 import re
 import signal
 import subprocess
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -26,6 +27,21 @@ RUNS, FIXES, LOGS, OUTBOX = (STATE / name for name in ("runs", "fixes", "logs", 
 UTC = ZoneInfo("UTC")
 # `audit.py run --dry-run`: throwaway state, nothing is sent, fixed or written to the server.
 DRY = bool(os.environ.get("SECURITY_WATCH_DRY"))
+# The uptime clock stops while the Mac sleeps, the wall clock does not.
+_STARTED = (time.time(), time.clock_gettime(time.CLOCK_UPTIME_RAW))
+SLEEP_NOTICED_S = 60
+
+
+def slept() -> bool:
+    """True when the Mac slept since this process started."""
+    wall = time.time() - _STARTED[0]
+    awake = time.clock_gettime(time.CLOCK_UPTIME_RAW) - _STARTED[1]
+    return wall - awake > SLEEP_NOTICED_S
+
+
+def stop_reason(default: str) -> str:
+    return "Mac уснул посреди проверки" if slept() else default
+
 
 log = logging.getLogger("audit")
 

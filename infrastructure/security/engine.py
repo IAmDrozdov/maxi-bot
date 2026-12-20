@@ -14,7 +14,7 @@ from typing import Any
 from packaging.version import InvalidVersion
 
 from . import feeds, fixer, inventory, news, policy, static, texts, vulns
-from .common import StageError, age, clip, config, iso, main_repo, now, parse
+from .common import StageError, age, clip, config, iso, main_repo, now, parse, stop_reason
 from .inventory import Component, Server
 from .record import Fix, Run, close_dead_runs, explain, fixes, runs
 from .vulns import Finding, Hit
@@ -568,9 +568,14 @@ def audit(trigger: str) -> int:
         work.everything()
     except Exception as e:
         record.fail(e, "run")
-    except BaseException:
-        record.fail(StageError("run", "прогон прервали"), "run")
+    except BaseException:  # bb's timeout or Ctrl-C: still a failed run, counted and told
+        record.fail(StageError("run", stop_reason("прогон прервали")), "run")
+        after_failed_run(record, state)
+        policy.save_state(state)
         record.finish(verdict, line)
+        print(
+            f"{texts.sentence(clip(str(record.failed), 150))} Прогон {record.id}", file=sys.stderr
+        )
         raise
     try:
         started, verdict, line = conclude(work, state, when)

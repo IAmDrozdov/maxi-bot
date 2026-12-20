@@ -277,7 +277,8 @@ uv run python infrastructure/audit.py unfreeze         # after a compromised pac
   `fixMode` (`ask`, `auto`, `off`); `runs/`, `fixes/` and `logs/` hold the records. Databases and the
   last inventory are in `~/Library/Caches/security-watch/`.
 - **Needs on the Mac:** `grype`, `trufflehog`, `uv` and the `claude` CLI (it sorts the news).
-- **A failed run** exits 1 and closes deploys until a run passes. The third failure in a row sends one
+- **A failed run** exits 1 and closes deploys until a run passes. A run cut off by bb's timeout counts
+  too; «Mac уснул посреди проверки» means the Mac slept in the middle, and `logs/audit.log` has each run's start and end. The third failure in a row sends one
   message.
 - **The code:** `audit.py` is the command line, `security/engine.py` one run, `policy.py` the
   decisions, `fixer.py` the recipes, gates and deploy, `vulns.py` the matching, `news.py` the news, and

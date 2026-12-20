@@ -17,7 +17,8 @@ package in production stops the bot at once.
 
 1. **Where it runs.** bb on the Owner's Mac starts `infrastructure/audit.py run` at 00:00 and 12:00
    (Warsaw) as a script automation. The Mac already holds the keys a fix needs, so no new machine
-   gets them. A run missed in sleep starts on wake. The Backup's LaunchAgent keeps only the Backup.
+   gets them. A run missed in sleep starts on wake; bb may start it in a short dark wake, so the
+   run holds the Mac awake while it lasts (`caffeinate`). The Backup's LaunchAgent keeps only the Backup.
 2. **What it checks**, per project in its list: the live server, the lock files, the code (secrets
    in git history, dangerous Python calls) and the infrastructure files. The server check and the
    fixes exist for this repository only; other projects are read and reported.
@@ -58,7 +59,8 @@ package in production stops the bot at once.
     names the installed version and not the whole project. Then the containers that hold it stop,
     the volumes stay, the Owner gets a message with the keys to change, and deploys stay closed
     until `audit.py unfreeze`. One witness is a message.
-11. **Failure is loud.** A failed run exits non-zero, bb retries it twice, and the third failure
+11. **Failure is loud.** A failed run exits non-zero, and so does a run cut off by bb's timeout or by
+    sleep (its reason says which), bb retries it twice, and the third failure
     sends one message. `deploy.sh` runs a new audit first when the last one failed or is older than
     26 hours, and stops when it fails. `SKIP_PREFLIGHT=1` is the emergency way past it, and a
     machine that never ran the audit deploys without it. A watchdog in the bot

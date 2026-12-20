@@ -9,9 +9,12 @@ import contextlib
 import json
 import logging
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -34,7 +37,9 @@ def limited(seconds: int) -> Iterator[None]:
     """Turn a hang or bb's SIGTERM into an ordinary failure with a record and a message."""
 
     def late(_signal: int, _frame: FrameType | None) -> None:
-        raise StageError("run", f"проверка не уложилась в {seconds // 60} минут")
+        raise StageError(
+            "run", common.stop_reason(f"проверка не уложилась в {seconds // 60} минут")
+        )
 
     def stopped(_signal: int, _frame: FrameType | None) -> None:
         raise SystemExit(1)
@@ -58,11 +63,21 @@ def run(trigger: str) -> int:
         if not mine:
             print("Проверка уже идёт, эта не нужна.")
             return 0
+        keep_awake()
+        began = time.monotonic()
+        logging.info("run starts (%s)", trigger)
         with limited(RUN_LIMIT_S):
             code = engine.audit(trigger)
+        logging.info("run ends: exit %s after %.0f s", code, time.monotonic() - began)
     sys.stdout.flush()
     # A download thread that still hangs must not keep bb waiting for an answer it already has.
     os._exit(code)
+
+
+def keep_awake() -> None:
+    """bb may start the run in a short dark wake; the Mac must not fall asleep in the middle of it."""
+    if caffeinate := shutil.which("caffeinate"):
+        subprocess.Popen([caffeinate, "-i", "-s", "-w", str(os.getpid())])
 
 
 def approve(fix_id: str, yes: bool) -> int:
