@@ -77,6 +77,7 @@ class Audit:
         families = {"PyPI", "Go", "Alpine", "Debian"}
         families |= {c.ecosystem for c in self.registry if c.ecosystem == "npm"}
         jobs |= {f"osv-{f}": self.pool.submit(feeds.osv, f) for f in sorted(families)}
+        osv: list[feeds.Source] = []
         for name, job in jobs.items():
             try:
                 answer = job.result()
@@ -86,6 +87,8 @@ class Audit:
                 continue
             source, data = answer if isinstance(answer, tuple) else (answer, None)
             self.run.source(source)
+            if name.startswith("osv-"):
+                osv.append(source)
             attribute = {
                 "kev": "kev",
                 "epss": "epss",
@@ -95,6 +98,11 @@ class Audit:
             if attribute:
                 setattr(self, attribute, data)
         if self.run.failed and self.run.failed.stage == "feeds":
+            return
+        try:
+            feeds.check_osv_moves(osv)
+        except StageError as e:
+            self.run.fail(e, "feeds")
             return
         try:
             self.planted += vulns.check_canary() + static.check_canary()
@@ -204,6 +212,8 @@ class Audit:
         if updated := server.facts.get("host_updates"):
             when = datetime.fromtimestamp(int(updated)).astimezone()
             lines.append(f"сервер обновлял систему {texts.day_and_time(when)}")
+        if idle := server.facts.get("idle_kernels"):
+            lines.append(f"ядра, которые не запущены, не считаю: {idle}")
         if server.facts.get("reboot_required"):
             lines.append("сервер ждёт перезагрузки после обновления")
         self.server_diff = fixer.differs_from(self.copies[target["id"]], server.files)

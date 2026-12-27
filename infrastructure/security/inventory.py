@@ -251,6 +251,8 @@ def read_server(root: Path, own: set[str]) -> Server:
         raise StageError("server", "на сервере нет ни одного работающего контейнера")
     digests = (x.partition("  ") for x in facts.pop("files", "").splitlines())
     files = {name.removeprefix("./"): digest for digest, _, name in digests}
+    status = root / "host/var/lib/dpkg/status"
+    facts["idle_kernels"] = drop_idle_kernels(status, facts.get("kernel", ""))
     server = Server(root, containers, [], facts, files)
     for part in sorted({"host", *containers.values()}):
         try:
@@ -260,6 +262,25 @@ def read_server(root: Path, own: set[str]) -> Server:
                 raise
             server.unread.add(part)  # its presence alone is already a finding
     return server
+
+
+KERNEL_PACKAGE = re.compile(r"^Package: linux-[a-z-]+-(\d+\.\d+\.\d+-\d+)(?:-[a-z]+)?$", re.M)
+
+
+def drop_idle_kernels(status: Path, running: str) -> str:
+    """Leave only the running kernel in the package list: apt keeps the previous one as a spare, and
+    a kernel that does not run has no open holes. Returns the versions left out."""
+    kept, idle = [], set()
+    for block in status.read_text(errors="replace").split("\n\n"):
+        m = KERNEL_PACKAGE.search(block)
+        if m and not running.startswith(f"{m[1]}-"):
+            idle.add(m[1])
+        else:
+            kept.append(block)
+    if idle and not any(KERNEL_PACKAGE.search(block) for block in kept):
+        raise StageError("server", f"среди пакетов сервера нет запущенного ядра {running}")
+    status.write_text("\n\n".join(kept))
+    return ", ".join(sorted(idle))
 
 
 OURS = {"host", "bot", "funnel", "warp"}

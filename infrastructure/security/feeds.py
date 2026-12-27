@@ -20,7 +20,9 @@ from .common import CACHE, UTC, StageError, clip, iso, last_line, now, parse, ru
 
 FEEDS = CACHE / "feeds"
 STALE, DAYS, YEAR = timedelta(hours=48), timedelta(days=5), timedelta(days=365)
+QUIET = timedelta(days=21)  # quiet weeks happen, around New Year above all
 OSV = "https://osv-vulnerabilities.storage.googleapis.com/{}/all.zip"
+OSV_QUIET = ("Alpine", "Go")  # small databases: a holiday passes without one new entry
 KEV = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
 EPSS = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 GITHUB_MALWARE = "https://api.github.com/advisories?type=malware&per_page=100&sort=updated"
@@ -129,11 +131,17 @@ def fresh(source: Source, limit: timedelta = STALE) -> Source:
 
 
 def osv(ecosystem: str) -> Source:
+    """OSV rewrites a file only when an entry changes, so its age alone does not mean a stopped OSV."""
     name = f"osv-{ecosystem}.zip"
     fetch(OSV.format(ecosystem), name, timeout=240)
-    return fresh(
-        Source(f"osv-{ecosystem.lower()}", f"OSV {ecosystem}", name, as_of=modified_at(name))
-    )
+    source = Source(f"osv-{ecosystem.lower()}", f"OSV {ecosystem}", name, as_of=modified_at(name))
+    return fresh(source, QUIET if ecosystem in OSV_QUIET else DAYS)
+
+
+def check_osv_moves(sources: list[Source]) -> None:
+    """Some OSV database changes every few hours; when none did for two days, OSV itself stopped."""
+    newest = max((s.as_of or "" for s in sources), default="")
+    fresh(Source("osv", "OSV целиком", "", as_of=newest))
 
 
 def grype_db() -> Source:
@@ -151,7 +159,7 @@ def kev() -> tuple[Source, set[str]]:
         raise StageError("feeds", f"CISA KEV: всего {len(ids)} записей")
     released = parse(data.get("dateReleased"))
     source = Source("kev", "CISA KEV", KEV, as_of=iso(released) if released else None)
-    return fresh(source, timedelta(days=21)), ids  # quiet weeks happen, around New Year above all
+    return fresh(source, QUIET), ids
 
 
 def epss() -> tuple[Source, dict[str, float]]:

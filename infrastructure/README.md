@@ -28,8 +28,8 @@ single DigitalOcean droplet.
   the one service that parses HTTP/2 from the internet — a hostile document
   cannot take the host down, only its own container.
 - **Host**: fail2ban (systemd backend), key-only root login with forwarding limited to local,
-  unattended-upgrades incl. Docker's repo, auto-reboot 04:30 when a kernel lands, journal capped
-  at 100 MB, and multipathd, ModemManager, udisks2 and fwupd switched off.
+  unattended-upgrades incl. `noble-updates` (ADR-028) and Docker's repo, auto-reboot 04:30 when a
+  kernel lands, journal capped at 100 MB, and multipathd, ModemManager, udisks2 and fwupd switched off.
 
 ## Configure (once)
 

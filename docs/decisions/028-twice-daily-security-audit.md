@@ -1,7 +1,8 @@
 # ADR-028: A security audit at 00:00 and 12:00 that prepares and deploys the fix
 
-Status: Accepted (2026-12-19). Replaces ADR-026 points 1, 3, 4 and 5 (the weekly scan). Extends
-ADR-017 (the deploy preflight, rollback) and ADR-018 (the Mac that does the work).
+Status: Accepted (2026-12-19), amended 2026-12-27 (points 3 and 13). Replaces ADR-026 points 1, 3, 4
+and 5 (the weekly scan). Extends ADR-017 (the deploy preflight, rollback) and ADR-018 (the Mac that
+does the work).
 
 ## Context
 
@@ -25,7 +26,9 @@ package in production stops the bot at once.
 3. **Facts decide, not a model.** Installed versions are compared with databases by each ecosystem's
    own version order: grype, OSV, Ubuntu's notices, GitHub's malware advisories, PyPI's quarantine,
    plus KEV and EPSS for attacks in the wild. A run that could not read a database is a failed run,
-   and so is one whose database is too old to trust.
+   and so is one whose database is too old to trust. A database that changes only with a new entry
+   may stay quiet: Alpine, Go and KEV for 21 days, the other OSV files for five. At least one OSV
+   file must have changed within two days, because OSV as a whole is never quiet that long.
 4. **News cannot steer it.** News and changelogs are hostile text. A filter keeps what names an
    installed component, and a model without tools sorts that into a message for the Owner. Its
    answer can only become a message: the fixer reads databases and version numbers, never news.
@@ -71,6 +74,10 @@ package in production stops the bot at once.
     port, false news) must be found. A missing proof fails the run. bb's Automations tab shows the
     proof first.
 
+13. **The host takes `noble-updates` too**, not only `noble-security`: Ubuntu publishes a kernel fix to
+    `-updates` first and to `-security` up to eight days later (Launchpad, 2026), and longer over the
+    holidays. Only the running kernel counts as installed: apt keeps the previous one as a spare.
+
 ## Consequences
 
 + A published fix reaches production within a day, through the same checks as any other change.
@@ -79,6 +86,7 @@ package in production stops the bot at once.
 - It depends on the Mac being awake and online; the watchdog covers only the silence.
 - The audit holds deploy rights on the Mac. The recipes are fixed code, the gates are read again
   right before the deploy, and the commit is one readable version line.
+- The host also gets Ubuntu's ordinary bug fixes by itself, not only security ones.
 - A release younger than a day waits, so a fix without known attacks can arrive a day after it is published.
 - Each run opens the SSH gate for seconds and moves about 27 MB.
 - A hole that no database lists is not found. News is the only early signal, and a person judges it.

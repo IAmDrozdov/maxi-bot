@@ -31,10 +31,12 @@ write_files:
       MaxAuthTries 3
       LoginGraceTime 30
       X11Forwarding no
-  # Docker's apt repo is not an allowed origin by default, so its fixes would never land.
+  # Docker's apt repo is not an allowed origin by default, so its fixes would never land. Ubuntu
+  # publishes a kernel fix to -updates first and to -security up to eight days later.
   - path: /etc/apt/apt.conf.d/52-docker-and-reboot
     content: |
       Unattended-Upgrade::Origins-Pattern { "origin=Docker"; };
+      Unattended-Upgrade::Origins-Pattern { "origin=Ubuntu,archive=${distro_codename}-updates"; };
       Unattended-Upgrade::Automatic-Reboot "true";
       Unattended-Upgrade::Automatic-Reboot-Time "04:30";
       APT::Periodic::AutocleanInterval "7";
