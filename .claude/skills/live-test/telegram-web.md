@@ -4,11 +4,10 @@ The real chat is the owner's: real data, a real account. Machine facts (which Ch
 bot chat's URL) live in `CLAUDE.local.md`, which is gitignored because this repo is public.
 
 ## Guardrails
-- Attach through the `chrome-devtools` MCP (`--autoConnect`). The browser it attaches to is the
-  owner's Main profile, logged in everywhere; work-titled tabs there are still Main. Open the tabs
-  you need yourself (`new_page` with the bot chat's URL from `CLAUDE.local.md`) instead of asking
-  the owner. Work only in the tabs you opened or the Telegram Web / Mini App tab; leave the owner's
-  other tabs alone. A login QR still means the wrong profile: stop and report.
+- Attach through the `chrome-personal` MCP: the agents' own browser with the owner's private
+  sign-ins, Telegram Web included. Open the tabs you need yourself (`new_page` with the bot chat's
+  URL from `CLAUDE.local.md`) instead of asking the owner. Work only in the tabs you opened; leave
+  the others alone. A login QR means the wrong browser or a lost sign-in: stop and report.
 - Send only `🧪`-labelled content, and never tap Run on an agent card (paid) (the README shoot differs: see `.claude/skills/update-readme/chat-shots.md`).
 - Mini App `initData` read from the page is the Owner's credential for 24 h: keep it under `.local/`,
   never print or commit it.
